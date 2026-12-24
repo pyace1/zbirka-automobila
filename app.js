@@ -3,7 +3,10 @@
 
 const BRANDS = ['Hot Wheels', 'Matchbox', 'Majorette', 'Mini GT', 'Tomica', 'Maisto', 'Bburago', 'Jada', 'Greenlight', 'Johnny Lightning', 'Siku', 'Welly', 'Corgi', 'Schuco', 'Tarmac Works', 'Kaido House', 'Inno64', 'Pop Race', 'Other'];
 const HUNTS = ['', 'TH', 'STH', 'Chase'];
-const CURRENCIES = ['RSD', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'PLN', 'HUF', 'HRK', 'BAM'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'RSD', 'CHF', 'CZK', 'PLN', 'HUF', 'HRK', 'BAM'];
+/* Razmere: predlozi u formi (može i upis svoje razmere) */
+const SCALES = ['1:64', '1:43', '1:18', '1:24', '1:32', '1:50', '1:55', '1:72', '1:76', '1:87', '1:12', '1:10', '1:144'];
+const DEFAULT_SCALE = '1:64';
 
 /* ---------- Pomoćne ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -32,8 +35,8 @@ function detectLang() {
   return 'en';
 }
 const S = {
-  items: [], tab: 'garage', q: '', brand: '', onlyHunt: false, onlyFav: false, onlyDup: false, sort: 'new',
-  layout: localStorage.layout || 'grid', currency: localStorage.currency || 'RSD', lang: detectLang(),
+  items: [], tab: 'garage', q: '', brand: '', onlyHunt: false, onlyFav: false, onlyDup: false, scale: '', sort: 'new',
+  layout: localStorage.layout || 'grid', currency: localStorage.currency || 'USD', lang: detectLang(),
 };
 /* ---------- Kolekcije (moja, bratova...) ---------- */
 const DEFAULT_COL = 'main', DEFAULT_COL_NAME = 'My Diecast Model Collection';
@@ -149,11 +152,12 @@ function matches(it, q) {
   }
   return true;
 }
+const sc = i => norm(i.scale) || norm(DEFAULT_SCALE);   // prazna razmera = 1:64
 function findDuplicates(item, pool = S.items.filter(x => colOf(x) === colOf(item))) {
   return pool.filter(o => o.id !== item.id && o.list === 'garage' && (
     (item.barcode && o.barcode && item.barcode === o.barcode) ||
     (item.code && o.code && norm(item.code) === norm(o.code)) ||
-    (norm(o.name) === norm(item.name) && o.brand === item.brand && (!item.year || !o.year || item.year === o.year) && norm(o.color) === norm(item.color))
+    (norm(o.name) === norm(item.name) && o.brand === item.brand && sc(o) === sc(item) && (!item.year || !o.year || item.year === o.year) && norm(o.color) === norm(item.color))
   ));
 }
 
@@ -163,7 +167,7 @@ function findDupGroups(items) {
   const add = (k, it) => { if (!k) return; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(it); };
   for (const it of items) {
     add(it.barcode ? 'b:' + it.barcode : '', it);
-    add('n:' + [it.brand, norm(it.name), it.year || '', norm(it.color), norm(it.series), norm(it.deco), norm(it.code)].join('|'), it);
+    add('n:' + [it.brand, norm(it.name), sc(it), it.year || '', norm(it.color), norm(it.series), norm(it.deco), norm(it.code)].join('|'), it);
   }
   const seen = new Set(); const groups = [];
   for (const g of byKey.values()) {
@@ -472,13 +476,21 @@ function openSell(it) {
 function addCollection(name) {
   name = String(name || '').trim(); if (!name) return null;
   const c = { id: 'c' + uid(), name }; S.cols.push(c); S.col = c.id; saveCols();
-  S.q = ''; S.brand = ''; S.onlyDup = false; return c;
+  S.q = ''; S.brand = ''; S.scale = ''; S.onlyDup = false; return c;
 }
-function colBar() {
-  const sel = h('select', { 'aria-label': t('colSwitch'), onchange: e => { S.col = e.target.value; saveCols(); S.q = ''; S.brand = ''; S.onlyDup = false; render(); } },
-    S.cols.map(c => h('option', { value: c.id, selected: c.id === S.col }, c.name + ' (' + inCol(c.id).filter(i => i.list === 'garage').length + ')')));
-  return h('div', { class: 'colbar' }, h('span', { 'aria-hidden': 'true' }, '📚'), sel,
+const cmpKey = () => (S.cmpMode || 'version') === 'model' ? i => [i.brand, norm(i.name), sc(i)].join('|') : i => [i.brand, norm(i.name), sc(i), i.year || '', norm(i.color)].join('|');
+const switchCol = id => { S.col = id; saveCols(); S.q = ''; S.brand = ''; S.scale = ''; S.onlyDup = false; S.vsFilter = 'all'; render(); };
+/* Kolekcije kao čipovi (jedan klik = prebaci); na listi još i izbor druge kolekcije za prikaz razlika */
+function colBar(withVs) {
+  const chips = S.cols.map(c => h('button', { type: 'button', class: 'chip colchip' + (c.id === S.col ? ' on' : ''), title: c.name, onclick: () => c.id !== S.col && switchCol(c.id) },
+    c.name, h('small', {}, ' ' + inCol(c.id).filter(i => i.list === 'garage').length)));
+  const bar = h('div', { class: 'colbar' }, h('span', { 'aria-hidden': 'true' }, '📚'), ...chips,
     h('button', { type: 'button', class: 'chip', onclick: () => { if (addCollection(prompt(t('colNamePrompt')))) { render(); toast(t('colAdded')); } } }, '＋ ' + t('colNew')));
+  if (!(withVs && S.cols.length > 1)) return bar;
+  if (!S.cols.some(c => c.id === S.vs) || S.vs === S.col) S.vs = '';
+  const vs = h('select', { 'aria-label': t('vsLabel'), onchange: e => { S.vs = e.target.value; S.vsFilter = 'all'; render(); } }, h('option', { value: '' }, t('vsNone')),
+    S.cols.filter(c => c.id !== S.col).map(c => h('option', { value: c.id, selected: c.id === S.vs }, c.name)));
+  return h('div', {}, bar, h('div', { class: 'colbar vsbar' }, h('span', { 'aria-hidden': 'true' }, '⚖️'), h('label', { class: 'small' }, t('vsLabel')), vs));
 }
 async function renameCollection(id) {
   const c = S.cols.find(x => x.id === id); const name = (prompt(t('colNamePrompt'), c.name) || '').trim();
@@ -513,7 +525,7 @@ function renderCompare(view) {
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('cmpTitle')), h('p', { class: 'small' }, t('cmpHint')),
     h('div', { class: 'cmprow' }, h('label', {}, t('cmpMine')), pick(A, 'cmpA')), h('div', { class: 'cmprow' }, h('label', {}, t('cmpTheirs')), pick(B, 'cmpB')),
     h('div', { class: 'filters' }, [['version', 'cmpByVersion'], ['model', 'cmpByModel']].map(([m, k]) => h('button', { class: 'chip' + ((S.cmpMode || 'version') === m ? ' on' : ''), onclick: () => { S.cmpMode = m; render(); } }, t(k))))));
-  const key = (S.cmpMode || 'version') === 'model' ? i => [i.brand, norm(i.name)].join('|') : i => [i.brand, norm(i.name), i.year || '', norm(i.color)].join('|');
+  const key = cmpKey();
   const uniq = arr => { const m = new Map(); for (const i of arr) if (!m.has(key(i))) m.set(key(i), i); return [...m.values()]; };
   const own = id => uniq(inCol(id).filter(i => i.list === 'garage'));
   const a = own(A), b = own(B), ka = new Set(a.map(key)), kb = new Set(b.map(key));
@@ -567,8 +579,9 @@ function render() {
 function renderList(view) {
   const list = S.tab;
   const base = mine().filter(i => i.list === list);
-  view.append(colBar());
+  view.append(colBar(list === 'garage'));
   const brandsUsed = [...new Set(base.map(i => i.brand).filter(Boolean))].sort();
+  const scalesUsed = [...new Set(base.map(i => i.scale || DEFAULT_SCALE))].sort((a, b) => (parseInt(a.split(':')[1], 10) || 999) - (parseInt(b.split(':')[1], 10) || 999));
 
   const search = h('input', { type: 'search', placeholder: t(list === 'garage' ? 'searchGarage' : 'searchWish'), title: t('searchHint'), value: S.q,
     oninput: e => {
@@ -585,22 +598,35 @@ function renderList(view) {
         : h('div', { class: 'dupline ok' }, t('noDup')),
       h('div', { class: 'sumline' }, t('totalLine', { p: pieces, m: base.length }))));
   }
+  // razlike u odnosu na drugu kolekciju (npr. bratovu), direktno na listi
+  let vsInfo = null;
+  if (list === 'garage' && S.vs) {
+    const key = cmpKey(), other = inCol(S.vs).filter(i => i.list === 'garage'), ok = new Set(other.map(key)), mk = new Set(base.map(key));
+    vsInfo = { key, ok, name: colName(S.vs), both: base.filter(i => ok.has(key(i))).length, only: base.filter(i => !ok.has(key(i))).length, missing: new Set(other.filter(i => !mk.has(key(i))).map(key)).size };
+    S.vsFilter = S.vsFilter || 'all';
+    view.append(h('div', { class: 'totalbar vssum' },
+      h('div', {}, t('vsSummary', { b: vsInfo.both, o: vsInfo.only, m: vsInfo.missing, c: vsInfo.name })),
+      h('div', { class: 'filters', style: 'margin:8px 0 0' },
+        [['all', 'vsFAll'], ['only', 'vsFOnly'], ['both', 'vsFBoth']].map(([v, k]) => h('button', { class: 'chip' + (S.vsFilter === v ? ' on' : ''), onclick: () => { S.vsFilter = v; render(); } }, t(k))),
+        h('button', { class: 'chip', onclick: () => { S.cmpA = S.col; S.cmpB = S.vs; S.tab = 'compare'; render(); } }, '⚖️ ' + t('vsOpen')))));
+  }
   view.append(h('div', { class: 'search' }, search,
     list === 'wish' && h('button', { type: 'button', class: 'btn small ebaybtn', title: t('ebayHint'), onclick: () => { if (!S.q.trim()) { toast(t('ebayEmpty')); return; } window.open(ebayBuyUrl({ name: S.q }), '_blank', 'noopener'); } }, '🛒 eBay')),
     h('div', { class: 'small', style: 'margin:-4px 0 8px' }, t('searchHint')));
 
   view.append(h('div', { class: 'filters' },
     h('select', { onchange: e => { S.brand = e.target.value; render(); } }, h('option', { value: '' }, t('allBrands')), brandsUsed.map(b => h('option', { value: b, selected: b === S.brand }, b))),
+    scalesUsed.length > 1 && h('select', { 'aria-label': t('allScales'), onchange: e => { S.scale = e.target.value; render(); } }, h('option', { value: '' }, t('allScales')), scalesUsed.map(x => h('option', { value: x, selected: x === S.scale }, x))),
     h('select', { onchange: e => { S.sort = e.target.value; render(); } }, [['new', 'sortNew'], ['name', 'sortName'], ['year', 'sortYear'], ['value', 'sortValue']].map(([v, k]) => h('option', { value: v, selected: v === S.sort }, t(k)))),
     h('button', { class: 'chip' + (S.onlyHunt ? ' on' : ''), onclick: () => { S.onlyHunt = !S.onlyHunt; render(); } }, t('chipHunt')),
     h('button', { class: 'chip' + (S.onlyFav ? ' on' : ''), onclick: () => { S.onlyFav = !S.onlyFav; render(); } }, t('chipFav'))));
 
-  const items = base.filter(i => (!S.q || matches(i, S.q)) && (!S.brand || i.brand === S.brand) && (!S.onlyHunt || i.hunt) && (!S.onlyFav || i.fav) && (!S.onlyDup || dupIds.has(i.id)));
+  const items = base.filter(i => (!S.q || matches(i, S.q)) && (!S.brand || i.brand === S.brand) && (!S.scale || (i.scale || DEFAULT_SCALE) === S.scale) && (!S.onlyHunt || i.hunt) && (!S.onlyFav || i.fav) && (!S.onlyDup || dupIds.has(i.id)) && (!vsInfo || S.vsFilter === 'all' || (S.vsFilter === 'both') === vsInfo.ok.has(vsInfo.key(i))));
   const cmp = { new: (a, b) => b.added - a.added, name: (a, b) => norm(a.name).localeCompare(norm(b.name)), year: (a, b) => (b.year || 0) - (a.year || 0), value: (a, b) => (b.value || 0) - (a.value || 0) };
   items.sort(cmp[S.sort]);
 
   const pieces = items.reduce((s, i) => s + (i.qty || 1), 0);
-  view.append(h('div', { class: 'summary' }, t('nModels', { m: items.length, p: pieces }) + (S.q || S.brand || S.onlyHunt || S.onlyFav ? ' — ' + t('filtered') : '')));
+  view.append(h('div', { class: 'summary' }, t('nModels', { m: items.length, p: pieces }) + (S.q || S.brand || S.scale || S.onlyHunt || S.onlyFav ? ' — ' + t('filtered') : '')));
 
   if (!items.length) {
     view.append(h('div', { class: 'empty' }, base.length ? t('noResults') + (list === 'garage' && S.q ? ' ' + t('notOwned') : '') : t('emptyList')));
@@ -616,6 +642,7 @@ function renderList(view) {
         h('div', { class: 'nm' }, it.name || '—'),
         h('div', { class: 'sub' }, [it.brand, it.series, it.year].filter(Boolean).join(' · ')),
         h('div', { class: 'sub' }, it.value != null ? money(it.value) : ''),
+        vsInfo && (vsInfo.ok.has(vsInfo.key(it)) ? h('div', { class: 'sub vsboth' }, '✓ ' + t('vsAlso', { c: vsInfo.name })) : h('div', { class: 'sub vsonly' }, '• ' + t('vsNotIn', { c: vsInfo.name }))),
         h('a', { class: 'wikilink', href: wikiUrl(it), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, '🔗 Wiki'),
         list === 'wish' && h('a', { class: 'wikilink', style: 'margin-left:8px', href: ebayBuyUrl(it), target: '_blank', rel: 'noopener', title: t('ebayHint'), onclick: e => e.stopPropagation() }, '🛒 eBay'),
         list === 'garage' && h('a', { class: 'wikilink', style: 'margin-left:8px;cursor:pointer', role: 'button', title: t('sellTitle'), onclick: e => { e.stopPropagation(); openSell(it); } }, '💰 ' + t('sellBtn'))),
@@ -644,7 +671,7 @@ function renderStats(view) {
     rows.forEach(([k, v]) => p.append(h('div', { class: 'bar' }, h('span', { class: 'l' }, k), h('i', { style: `width:${Math.max(4, v / max * 100)}px;max-width:45%` }), h('span', { class: 'v' }, v))));
     view.append(p);
   };
-  group('byBrand', i => i.brand); group('bySeries', i => i.series); group('byYear', i => i.year); group('byColor', i => i.color); group('byLoc', i => i.loc);
+  group('byBrand', i => i.brand); group('byScale', i => i.scale || DEFAULT_SCALE); group('bySeries', i => i.series); group('byYear', i => i.year); group('byColor', i => i.color); group('byLoc', i => i.loc);
   const top = [...g].filter(i => i.value).sort((a, b) => b.value - a.value).slice(0, 5);
   if (top.length) view.append(h('div', { class: 'panel' }, h('h2', {}, t('topValue')), top.map(i => h('div', { class: 'found' }, h('b', {}, i.name), h('span', { class: 'small' }, i.brand || ''), h('span', { style: 'margin-left:auto' }, money(i.value))))));
 }
@@ -700,6 +727,7 @@ function openForm(existing, preset = {}) {
     ? { ...existing, photos: [...(existing.photos || [])], tags: [...(existing.tags || [])] }
     : { id: uid(), list: S.tab === 'wish' ? 'wish' : 'garage', col: S.col, brand: 'Hot Wheels', finish: 'loose', qty: 1, hunt: '', tags: [], photos: [], fav: false, added: Date.now(), scale: '1:64', ...preset };
   const inputs = {};
+  if (!document.getElementById('scaleList')) document.body.append(h('datalist', { id: 'scaleList' }, SCALES.map(x => h('option', { value: x }))));
   const mk = ([key, labelKey, type]) => {
     let el;
     if (type === 'brand') el = h('select', {}, [...new Set([...BRANDS, it.brand].filter(Boolean))].map(b => h('option', { selected: b === it.brand }, b)));
@@ -709,6 +737,7 @@ function openForm(existing, preset = {}) {
     else if (type === 'dec') el = h('input', { type: 'text', inputmode: 'decimal', value: it[key] ?? '' });
     else if (type === 'date') el = h('input', { type: 'date', value: it[key] || '' });
     else if (type === 'barcode') el = h('input', { type: 'text', inputmode: 'numeric', value: it.barcode || '' });
+    else if (key === 'scale') { el = h('input', { type: 'text', value: it.scale || DEFAULT_SCALE, list: 'scaleList', placeholder: '1:64' }); }
     else el = h('input', { type: 'text', value: it[key] || '' });
     inputs[key] = el;
     return h('div', {}, h('label', {}, t(labelKey)), key === 'barcode'

@@ -108,3 +108,13 @@ video{width:100%;border-radius:12px;background:#000}
 .search input{flex:1;min-width:0}
 .ebaybtn{flex:0 0 auto;white-space:nowrap}
 .tabs button{min-width:0}
+
+.colbar{flex-wrap:wrap}
+.colchip{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.colchip small{opacity:.7}
+.vsbar{margin-top:-4px}
+.vsbar label{flex:0 0 auto}
+.vsbar select{flex:1;min-width:0}
+.vsboth{color:var(--ok);font-weight:600}
+.vsonly{color:var(--warn);font-weight:600}
+.vssum{font-size:.92rem}
