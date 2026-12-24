@@ -122,3 +122,9 @@ video{width:100%;border-radius:12px;background:#000}
 .vssum details{margin-top:8px}
 .vssum summary{cursor:pointer;font-weight:600}
 .vslist{margin:6px 0 0;padding-left:18px;max-height:200px;overflow:auto;font-size:.88rem}
+
+.dupline.cast{color:var(--accent2,#e6a23c)}
+.dupline.cast span{font-weight:600}
+.warn.cast{background:rgba(230,162,60,.14)}
+.dupgroup{margin:12px 0;padding:8px;border:1px solid var(--line,#333);border-radius:12px}
+.duphead{margin:0 0 8px;font-size:.95rem}

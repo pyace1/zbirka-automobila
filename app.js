@@ -167,6 +167,20 @@ function findDuplicates(item, pool = S.items.filter(x => colOf(x) === colOf(item
   return pool.filter(o => o.list === 'garage' && (sameModel(item, o) || (o.id !== item.id && item.code && o.code && norm(item.code) === norm(o.code))));
 }
 
+/* Isti odlivak = isti naziv + marka + razmera (boja/godina mogu biti drugačiji) */
+const castKey = i => norm(i.name) ? [i.brand, norm(i.name), sc(i)].join('|') : '';
+function castingOthers(item, pool = S.items.filter(x => colOf(x) === colOf(item))) {
+  const k = castKey(item);
+  return k ? pool.filter(o => o.id !== item.id && o.list === 'garage' && castKey(o) === k && !sameModel(item, o)) : [];
+}
+function findCastingGroups(items) {
+  const by = new Map();
+  for (const it of items) { const k = castKey(it); if (!k) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(it); }
+  const groups = [...by.values()].filter(g => g.length > 1 && g.some((x, i) => g.slice(i + 1).some(y => !sameModel(x, y))));
+  return { groups, ids: new Set(groups.flat().map(i => i.id)) };
+}
+const colorsOf = arr => [...new Set(arr.map(x => x.color || t('noColor')))].join(', ');
+
 /* Grupe duplikata (povezane komponente po sameModel) */
 function findDupGroups(items) {
   const parent = items.map((_, i) => i);
@@ -588,14 +602,20 @@ function renderList(view) {
       S.q = e.target.value; clearTimeout(renderList.t);
       renderList.t = setTimeout(() => { const pos = e.target.selectionStart; render(); const n = $('#view input[type=search]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 220);
     } });
-  const dupIds = list === 'garage' ? findDupGroups(base).ids : new Set();
+  const exactG = list === 'garage' ? findDupGroups(base) : { groups: [], ids: new Set() };
+  const castG = list === 'garage' ? findCastingGroups(base) : { groups: [], ids: new Set() };
+  const dupGroups = S.onlyDup === 'casting' ? castG.groups : S.onlyDup === 'exact' ? exactG.groups : [];
+  const dupIds = S.onlyDup === 'casting' ? castG.ids : S.onlyDup === 'exact' ? exactG.ids : new Set();
   if (list === 'garage') {
-    const { groups, ids } = findDupGroups(base);
     const pieces = base.reduce((s, i) => s + (i.qty || 1), 0);
+    const pick = m => { S.onlyDup = S.onlyDup === m ? false : m; render(); };
     view.append(h('div', { class: 'totalbar' },
-      groups.length
-        ? h('div', { class: 'dupline' }, h('span', {}, t('dupLine', { g: groups.length, n: ids.size })), h('button', { class: 'chip' + (S.onlyDup ? ' on' : ''), onclick: () => { S.onlyDup = !S.onlyDup; render(); } }, t('dupShow')))
-        : h('div', { class: 'dupline ok' }, t('noDup')),
+      exactG.groups.length
+        ? h('div', { class: 'dupline' }, h('span', {}, t('dupExact', { g: exactG.groups.length, n: exactG.ids.size })), h('button', { class: 'chip' + (S.onlyDup === 'exact' ? ' on' : ''), onclick: () => pick('exact') }, t('dupShow')))
+        : h('div', { class: 'dupline ok' }, t('noDupExact')),
+      castG.groups.length
+        ? h('div', { class: 'dupline cast' }, h('span', {}, t('castLine', { g: castG.groups.length, n: castG.ids.size })), h('button', { class: 'chip' + (S.onlyDup === 'casting' ? ' on' : ''), onclick: () => pick('casting') }, t('castShow')))
+        : h('div', { class: 'dupline ok' }, t('noCast')),
       h('div', { class: 'sumline' }, t('totalLine', { p: pieces, m: base.length }))));
   }
   // razlike u odnosu na drugu kolekciju (npr. bratovu), direktno na listi
@@ -637,9 +657,7 @@ function renderList(view) {
     view.append(h('div', { class: 'empty' }, base.length ? t('noResults') + (list === 'garage' && S.q ? ' ' + t('notOwned') : '') : t('emptyList')));
     return;
   }
-  const grid = h('div', { class: 'grid' + (S.layout === 'list' ? ' list' : '') });
-  for (const it of items) {
-    grid.append(h('div', { class: 'card', onclick: () => openForm(it) },
+  const mkCard = it => h('div', { class: 'card', onclick: () => openForm(it) },
       h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : it.icon ? h('img', { class: 'icon', src: iconUrl(it), alt: '', loading: 'lazy' }) : '🏎️'),
       it.hunt && h('span', { class: 'badge' }, it.hunt),
       it.qty > 1 && h('span', { class: 'badge qty' }, '×' + it.qty),
@@ -651,9 +669,20 @@ function renderList(view) {
         h('a', { class: 'wikilink', href: wikiUrl(it), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, '🔗 Wiki'),
         list === 'wish' && h('a', { class: 'wikilink', style: 'margin-left:8px', href: ebayBuyUrl(it), target: '_blank', rel: 'noopener', title: t('ebayHint'), onclick: e => e.stopPropagation() }, '🛒 eBay'),
         list === 'garage' && h('a', { class: 'wikilink', style: 'margin-left:8px;cursor:pointer', role: 'button', title: t('sellTitle'), onclick: e => { e.stopPropagation(); openSell(it); } }, '💰 ' + t('sellBtn'))),
-      it.fav && h('span', { class: 'fav' }, '❤️')));
+      it.fav && h('span', { class: 'fav' }, '❤️'));
+  const gridCls = 'grid' + (S.layout === 'list' ? ' list' : '');
+  if (S.onlyDup && dupGroups.length) {
+    const shown = new Set(items.map(i => i.id));
+    const sorted = dupGroups.map(g => g.filter(i => shown.has(i.id))).filter(g => g.length > 1).sort((x, y) => norm(x[0].name).localeCompare(norm(y[0].name)));
+    if (!sorted.length) { view.append(h('div', { class: 'empty' }, t('noResults'))); return; }
+    for (const g of sorted) {
+      view.append(h('div', { class: 'dupgroup' },
+        h('div', { class: 'duphead' }, h('b', {}, g[0].name || '—'), h('span', { class: 'small' }, ' ' + [g[0].brand, g[0].scale && g[0].scale !== DEFAULT_SCALE ? g[0].scale : ''].filter(Boolean).join(' · ') + ' — ' + t('groupInfo', { n: g.length, c: colorsOf(g) }))),
+        h('div', { class: gridCls }, g.sort((x, y) => (x.year || 0) - (y.year || 0)).map(mkCard))));
+    }
+    return;
   }
-  view.append(grid);
+  view.append(h('div', { class: gridCls }, items.map(mkCard)));
 }
 
 const kpi = (b, s) => h('div', { class: 'kpi' }, h('b', {}, b), h('span', {}, s));
@@ -775,8 +804,11 @@ function openForm(existing, preset = {}) {
     warn.replaceChildren();
     const o = collect();
     if (!o.name && !o.barcode && !o.code) return;
-    const d = findDuplicates(o);
-    if (d.length && o.list === 'garage') warn.append(h('div', { class: 'warn' }, t('dupWarn'), d.slice(0, 3).map(x => `${x.name} (${[x.brand, x.year, x.color].filter(Boolean).join(', ')})`).join('; ')));
+    if (o.list !== 'garage') return;
+    const fmt = x => `${x.name} (${[x.brand, x.year, x.color].filter(Boolean).join(', ')})`;
+    const d = findDuplicates(o).filter(x => x.id !== o.id), c = castingOthers(o);
+    if (d.length) warn.append(h('div', { class: 'warn' }, t('dupWarnExact'), d.slice(0, 3).map(fmt).join('; ')));
+    if (c.length) warn.append(h('div', { class: 'warn cast' }, t('castWarn'), colorsOf(c) + ' — ', c.slice(0, 3).map(fmt).join('; ')));
   };
   const fieldEls = FIELDS.map(mk);
   ['name', 'brand', 'year', 'code', 'color', 'barcode'].forEach(k => { inputs[k].addEventListener('input', check); inputs[k].addEventListener('change', check); });
@@ -838,7 +870,11 @@ function openForm(existing, preset = {}) {
   const save = async () => {
     const o = collect();
     if (!o.name) { toast(t('enterName')); inputs.name.focus(); return; }
-    if (!existing && o.list === 'garage' && findDuplicates(o).length && !confirm(t('dupConfirm'))) return;
+    if (!existing && o.list === 'garage') {
+      const d = findDuplicates(o), c = castingOthers(o);
+      if (d.length) { if (!confirm(t('dupConfirmExact', { x: d.slice(0, 3).map(x => x.name + (x.color ? ' / ' + x.color : '')).join('; ') }))) return; }
+      else if (c.length && !confirm(t('castConfirm', { x: colorsOf(c) }))) return;
+    }
     await DB.put(o);
     const i = S.items.findIndex(x => x.id === o.id); if (i >= 0) S.items[i] = o; else S.items.push(o);
     dlg.close(); render(); toast(t('saved'));
