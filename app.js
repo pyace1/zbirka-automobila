@@ -80,6 +80,12 @@ function photoUrl(it, i) {
   return urlCache.get(k);
 }
 
+function iconUrl(it) {
+  const k = it.id + ':icon:' + it.icon.size;
+  if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(it.icon));
+  return urlCache.get(k);
+}
+
 /* ---------- Pretraga po SVIM poljima ---------- */
 const FIELD_ALIASES = {
   name: ['name', 'naziv', 'model', 'ime', 'nom', 'nombre', 'nome', 'nazov', 'nazwa'],
@@ -99,6 +105,8 @@ const FIELD_ALIASES = {
   value: ['value', 'vrednost', 'vrijednost', 'wert', 'valeur', 'valor', 'valore', 'hodnota'],
   loc: ['loc', 'location', 'lokacija', 'ort', 'lieu', 'lugar', 'posizione', 'miesto'],
   tags: ['tag', 'tags', 'oznaka', 'oznake', 'etiketten', 'etiquettes', 'etiquetas', 'stitky'],
+  wikiUrl: ['wiki', 'wikiurl', 'wiki url'],
+  deco: ['deco', 'tampo', 'graphics', 'sticker', 'grafika', 'dekor', 'decor'],
   notes: ['notes', 'note', 'beleske', 'bilješke', 'notizen', 'notas', 'poznamky', 'napomena'],
 };
 const ALIAS_TO_FIELD = {};
@@ -106,7 +114,7 @@ for (const [f, list] of Object.entries(FIELD_ALIASES)) list.forEach(a => { ALIAS
 
 function haystack(it) {
   if (it._hs) return it._hs;
-  const parts = [it.name, it.brand, it.series, it.year, it.code, it.number, it.color, it.scale, it.finish, it.finish === 'carded' ? 'carded boxed blister pakovanju' : 'loose',
+  const parts = [it.name, it.brand, it.series, it.year, it.code, it.number, it.color, it.deco, it.scale, it.finish, it.finish === 'carded' ? 'carded boxed blister pakovanju' : 'loose',
     it.hunt, it.qty, it.barcode, it.price, it.date, it.value, it.loc, (it.tags || []).join(' '), it.notes, it.list, it.fav ? 'favorite omiljeni' : ''];
   Object.defineProperty(it, '_hs', { value: norm(parts.join(' ')), enumerable: false, configurable: true });
   return it._hs;
@@ -131,7 +139,153 @@ function findDuplicates(item, pool = S.items) {
 }
 
 /* ---------- Wiki i cena ---------- */
+const WIKI_SOURCES = {
+  hw: { name: 'Hot Wheels Wiki', host: 'hotwheels.fandom.com', api: 'https://hotwheels.fandom.com/api.php' },
+  mb: { name: 'Matchbox Cars Wiki', host: 'matchbox.fandom.com', api: 'https://matchbox.fandom.com/api.php' },
+  wp: { name: 'Wikipedia', host: 'en.wikipedia.org', api: 'https://en.wikipedia.org/w/api.php' },
+};
+const defaultWikiSource = it => it.brand === 'Hot Wheels' ? 'hw' : it.brand === 'Matchbox' ? 'mb' : 'wp';
+async function wikiSearch(src, q) {
+  const url = `${src.api}?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=12&gsrnamespace=0&prop=pageimages&piprop=thumbnail&pithumbsize=200&format=json&origin=*`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  return Object.values((j.query || {}).pages || {}).sort((a, b) => a.index - b.index).map(p => ({
+    title: p.title, thumb: p.thumbnail && p.thumbnail.source, url: `https://${src.host}/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
+  }));
+}
+/* Biranje modela na wikiju: korisnik potvrdi pravi rezultat, mala slika postaje ikonica */
+function openWikiPicker(it, onPick) {
+  const dlg = $('#wikiDlg');
+  const srcSel = h('select', {}, Object.entries(WIKI_SOURCES).map(([k, s]) => h('option', { value: k, selected: k === defaultWikiSource(it) }, s.name)));
+  const q = h('input', { type: 'search', value: [it.name, it.brand === 'Hot Wheels' || it.brand === 'Matchbox' ? '' : it.brand].filter(Boolean).join(' ') });
+  const list = h('div');
+  const run = async () => {
+    list.replaceChildren(h('p', { class: 'small' }, t('loading')));
+    try {
+      const src = WIKI_SOURCES[srcSel.value]; const res = await wikiSearch(src, q.value.trim());
+      list.replaceChildren(...(res.length ? res.map(r => h('div', { class: 'found' },
+        h('div', { class: 'wthumb' }, r.thumb ? h('img', { src: r.thumb, alt: '', referrerpolicy: 'no-referrer' }) : '🏎️'),
+        h('div', { style: 'flex:1;min-width:0' }, h('div', { style: 'font-weight:600' }, r.title), h('a', { class: 'wikilink', href: r.url, target: '_blank', rel: 'noopener' }, '↗ ' + t('wikiOpen'))),
+        h('button', { type: 'button', class: 'btn small', onclick: async () => {
+          try {
+            let icon = null;
+            if (r.thumb) icon = await shrink(await (await fetch(r.thumb)).blob(), 200);
+            onPick({ icon, url: r.url }); dlg.close(); toast(t('wikiSet'));
+          } catch (e) { toast(t('wikiErr') + e.message); }
+        } }, t('wikiConfirm')))) : [h('p', { class: 'small' }, t('wikiNoResults'))]));
+    } catch (e) { list.replaceChildren(h('p', { class: 'warn' }, t('wikiErr') + e.message)); }
+  };
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+  srcSel.addEventListener('change', run);
+  dlg.replaceChildren(h('div', { class: 'dlg' }, h('h2', {}, t('wikiPickTitle')), h('p', { class: 'small' }, t('wikiPickHint')), srcSel,
+    h('div', { class: 'search' }, q, h('button', { type: 'button', class: 'btn small', onclick: run }, '🔍')), list,
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn sec', onclick: () => dlg.close() }, t('close')))));
+  dlg.showModal(); run();
+}
+/* ---- Verzije modela (boje / grafike) iz tabela na wiki stranici ---- */
+const versionsCache = new Map();
+const isFandom = url => /^https:\/\/(hotwheels|matchbox)\.fandom\.com\/wiki\//.test(url || '');
+function getVersions(url) {
+  if (!versionsCache.has(url)) versionsCache.set(url, wikiVersions(url).catch(e => { versionsCache.delete(url); throw e; }));
+  return versionsCache.get(url);
+}
+async function wikiVersions(url) {
+  if (!isFandom(url)) throw new Error(t('versionsNoWiki'));
+  const u = new URL(url); const src = Object.values(WIKI_SOURCES).find(s => s.host === u.host);
+  const title = decodeURIComponent(u.pathname.replace('/wiki/', ''));
+  const r = await fetch(`${src.api}?action=parse&page=${encodeURIComponent(title)}&prop=text&redirects=1&format=json&origin=*&disablelimitreport=1`);
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.info);
+  const doc = new DOMParser().parseFromString(j.parse.text['*'], 'text/html');
+  const out = [];
+  for (const tb of doc.querySelectorAll('table')) {
+    const rows = [...tb.querySelectorAll('tr')]; if (rows.length < 2) continue;
+    const heads = [...rows[0].children].map(c => norm(c.textContent));
+    const idx = keys => heads.findIndex(x => keys.some(k => x === k || x.startsWith(k + ' ')));
+    const m = { number: idx(['col']), year: idx(['year']), series: idx(['series']), color: idx(['color', 'colour']), deco: idx(['tampo', 'sticker', 'deco', 'graphics', 'decoration']),
+      code: idx(['toy']), photo: idx(['photo', 'image', 'picture']), country: idx(['country']), notes: idx(['notes']), wheels: idx(['wheel']), base: idx(['base']) };
+    if (m.year < 0 || m.color < 0) continue;
+    let section = '', el = tb;
+    while (el && !section) { let p = el.previousElementSibling; while (p && !/^H[1-6]$/.test(p.tagName)) p = p.previousElementSibling; if (p) section = p.textContent.replace(/\[edit\]/gi, '').trim(); else el = el.parentElement; }
+    for (const row of rows.slice(1)) {
+      const cells = [...row.children]; if (cells.length < heads.length) continue;
+      const tx = k => m[k] >= 0 ? cells[m[k]].textContent.replace(/\s+/g, ' ').trim() : '';
+      let photo = '';
+      if (m.photo >= 0) { const img = cells[m.photo].querySelector('img'); photo = img ? (img.getAttribute('data-src') || img.getAttribute('src') || '') : ''; if (photo.startsWith('data:')) photo = ''; photo = photo.replace(/scale-to-width-down\/\d+/, 'scale-to-width-down/220'); }
+      const v = { section: section.replace(/\[[^\]]*\]/g, '').trim(), number: tx('number'), year: tx('year'), series: tx('series'), color: tx('color'), deco: tx('deco').replace(/^(none|n\/a|-)$/i, ''), code: tx('code'), country: tx('country'), notes: tx('notes'), wheels: tx('wheels'), base: tx('base'), photo };
+      if (v.color || v.year) out.push(v);
+    }
+  }
+  return out;
+}
+/* Ocena koliko se verzija sa wikija poklapa sa onim što je korisnik upisao */
+function bestVersion(vs, o) {
+  const c = norm(o.color); if (!c) return { status: 'none' };
+  let best = 0, hits = [];
+  for (const v of vs) {
+    const vc = norm(v.color); let s = 0;
+    if (vc === c) s = 3; else if (vc && (vc.includes(c) || c.includes(vc))) s = 2; else continue;
+    if (o.year && String(o.year) === String(v.year)) s += 2;
+    if (o.series && norm(v.series) === norm(o.series)) s += 1;
+    if (o.deco && norm(v.deco) === norm(o.deco)) s += 1;
+    if (o.code && norm(v.code) === norm(o.code)) s += 3;
+    if (s > best) { best = s; hits = [v]; } else if (s === best) hits.push(v);
+  }
+  if (!hits.length) return { status: 'none' };
+  const withPhoto = hits.filter(v => v.photo);
+  const photos = new Set(withPhoto.map(v => v.photo));
+  if (hits.length === 1 || photos.size === 1) return { status: 'one', v: withPhoto[0] || hits[0], n: hits.length };
+  return { status: 'many', n: hits.length };
+}
+async function versionIcon(v) {
+  return v.photo ? shrink(await (await fetch(v.photo)).blob(), 200) : null;
+}
+async function versionToItem(base, v, k) {
+  let icon = base.icon || null; try { icon = (await versionIcon(v)) || icon; } catch (e) { /* ostaje bez slike */ }
+  return { id: uid(), added: Date.now() + k, photos: [], icon, iconFrom: 'version', name: base.name, brand: base.brand, series: v.series, year: parseInt(v.year, 10) || null,
+    code: v.code, number: v.number, color: v.color, deco: v.deco, scale: base.scale || '1:64', finish: 'loose', hunt: '', qty: 1, barcode: '', price: null, date: '', value: null, valueDate: '', loc: '',
+    tags: [], notes: [v.wheels && 'Wheels: ' + v.wheels, v.base && 'Base: ' + v.base, v.country, v.notes].filter(Boolean).join(' · '), fav: false, list: base.list || 'garage', wikiUrl: base.wikiUrl };
+}
+const ownsVersion = (base, v) => S.items.some(o => o.list === 'garage' && norm(o.name) === norm(base.name) && o.brand === base.brand && String(o.year || '') === String(parseInt(v.year, 10) || '') && norm(o.color) === norm(v.color) && norm(o.series) === norm(v.series) && norm(o.deco) === norm(v.deco));
+
+async function openVersions(base, cb) {
+  const dlg = $('#wikiDlg');
+  const listEl = h('div', {}, h('p', { class: 'small' }, t('loading')));
+  const filter = h('input', { type: 'search', placeholder: t('versionsFilter') });
+  const addBtn = h('button', { type: 'button', class: 'btn', disabled: true }, t('versionsAddSel', { n: 0 }));
+  const sel = new Set(); let vs = [];
+  const draw = () => {
+    const f = norm(filter.value);
+    const rows = vs.map((v, i) => ({ v, i })).filter(({ v }) => !f || norm(Object.values(v).join(' ')).includes(f));
+    listEl.replaceChildren(...(rows.length ? rows.map(({ v, i }) => {
+      const owned = ownsVersion(base, v);
+      return h('div', { class: 'found' },
+        h('input', { type: 'checkbox', style: 'width:auto;flex:0 0 auto', checked: sel.has(i), disabled: owned, onchange: e => { e.target.checked ? sel.add(i) : sel.delete(i); addBtn.textContent = t('versionsAddSel', { n: sel.size }); addBtn.disabled = !sel.size; } }),
+        h('div', { class: 'wthumb' }, v.photo ? h('img', { src: v.photo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : '🏎️'),
+        h('div', { style: 'flex:1;min-width:0;font-size:.85rem' },
+          h('b', {}, [v.year, v.color].filter(Boolean).join(' · ')), h('div', { class: 'small' }, [v.series, v.deco, v.code && ('#' + v.code), v.number && ('Col ' + v.number)].filter(Boolean).join(' · ')),
+          v.section && h('div', { class: 'small' }, v.section), owned && h('div', { class: 'small' }, '✓ ' + t('versionsOwned'))),
+        cb.fill && h('button', { type: 'button', class: 'btn sec small', onclick: async () => { await cb.fill(v); dlg.close(); } }, t('versionsUse')));
+    }) : [h('p', { class: 'small' }, t('versionsNone'))]));
+  };
+  filter.addEventListener('input', draw);
+  addBtn.addEventListener('click', async () => {
+    addBtn.disabled = true; toast(t('loading'));
+    try {
+      const items = []; let k = 0;
+      for (const i of sel) items.push(await versionToItem(base, vs[i], k++));
+      await DB.putMany(items); S.items = await DB.all(); render(); dlg.close(); toast(t('versionsAdded', { n: items.length }));
+    } catch (e) { toast(t('wikiErr') + e.message); addBtn.disabled = false; }
+  });
+  dlg.replaceChildren(h('div', { class: 'dlg' }, h('h2', {}, t('versionsTitle') + ': ' + (base.name || '')), h('p', { class: 'small' }, t('versionsHint')), filter, listEl,
+    h('div', { class: 'actions' }, addBtn, h('button', { type: 'button', class: 'btn sec', onclick: () => dlg.close() }, t('close')))));
+  dlg.showModal();
+  try { vs = await getVersions(base.wikiUrl); draw(); } catch (e) { listEl.replaceChildren(h('p', { class: 'warn' }, e.message)); }
+}
+
 function wikiUrl(it) {
+  if (it.wikiUrl) return it.wikiUrl;
   const q = encodeURIComponent([it.name].filter(Boolean).join(' '));
   if (it.brand === 'Hot Wheels') return `https://hotwheels.fandom.com/wiki/Special:Search?query=${q}`;
   if (it.brand === 'Matchbox') return `https://matchbox.fandom.com/wiki/Special:Search?query=${q}`;
@@ -197,7 +351,7 @@ function renderList(view) {
   const grid = h('div', { class: 'grid' + (S.layout === 'list' ? ' list' : '') });
   for (const it of items) {
     grid.append(h('div', { class: 'card', onclick: () => openForm(it) },
-      h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : '🏎️'),
+      h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : it.icon ? h('img', { class: 'icon', src: iconUrl(it), alt: '', loading: 'lazy' }) : '🏎️'),
       it.hunt && h('span', { class: 'badge' }, it.hunt),
       it.qty > 1 && h('span', { class: 'badge qty' }, '×' + it.qty),
       h('div', { class: 'info' },
@@ -254,7 +408,7 @@ function renderMore(view) {
 /* ---------- Forma (dodaj / izmeni) ---------- */
 const FIELDS = [
   ['name', 'fName', 'text'], ['brand', 'fBrand', 'brand'], ['series', 'fSeries', 'text'], ['year', 'fYear', 'int'],
-  ['code', 'fCode', 'text'], ['number', 'fNumber', 'text'], ['color', 'fColor', 'text'], ['scale', 'fScale', 'text'],
+  ['code', 'fCode', 'text'], ['number', 'fNumber', 'text'], ['color', 'fColor', 'text'], ['deco', 'fDeco', 'text'], ['scale', 'fScale', 'text'],
   ['finish', 'fCondition', 'finish'], ['hunt', 'fSpecial', 'hunt'], ['qty', 'fQty', 'int'], ['barcode', 'fBarcode', 'barcode'],
   ['price', 'fPrice', 'dec'], ['date', 'fDate', 'date'], ['value', 'fValue', 'dec'], ['valueDate', 'fValueDate', 'date'], ['loc', 'fLoc', 'text'],
 ];
@@ -313,8 +467,47 @@ function openForm(existing, preset = {}) {
   ['name', 'brand', 'year', 'code', 'color', 'barcode'].forEach(k => { inputs[k].addEventListener('input', check); inputs[k].addEventListener('change', check); });
   inputs.value.addEventListener('input', () => { inputs.valueDate.value = new Date().toISOString().slice(0, 10); });
 
-  const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')),
+  const iconBox = h('div', { class: 'iconbox' });
+  const drawIcon = () => {
+    iconBox.replaceChildren();
+    if (it.icon) iconBox.append(h('div', { class: 'ph' }, h('img', { src: URL.createObjectURL(it.icon), alt: '' })),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => { it.icon = null; drawIcon(); } }, t('wikiClear')));
+  };
+  drawIcon();
+  const matchNote = h('p', { class: 'small' });
+  /* Korisnik bira verziju sa wikija: popuni polja i uzmi sliku te verzije */
+  const applyVersion = async v => {
+    for (const k of ['year', 'series', 'color', 'deco', 'code', 'number']) if (v[k]) inputs[k].value = v[k];
+    try { const ic = await versionIcon(v); if (ic) it.icon = ic; } catch (e) { /* bez slike */ }
+    it.iconFrom = 'version'; drawIcon(); check(); toast(t('versionsFilled'));
+  };
+  /* Ako je model potvrđen na wikiju i upisana boja postoji u tabeli verzija, slika te verzije postaje ikonica */
+  let matchTimer;
+  const autoMatch = () => {
+    clearTimeout(matchTimer);
+    matchTimer = setTimeout(async () => {
+      const o = collect(); if (!isFandom(o.wikiUrl) || !o.color) { matchNote.textContent = ''; return; }
+      try {
+        const m = bestVersion(await getVersions(o.wikiUrl), o);
+        if (m.status === 'many') { matchNote.textContent = t('versionsMany', { n: m.n }); return; }
+        if (m.status !== 'one') { matchNote.textContent = ''; return; }
+        for (const k of ['year', 'series', 'deco', 'code', 'number']) if (!inputs[k].value && m.v[k]) inputs[k].value = m.v[k];
+        if (m.v.photo && it.iconFrom !== 'version') { const ic = await versionIcon(m.v); if (ic) { it.icon = ic; it.iconFrom = 'auto'; drawIcon(); } }
+        matchNote.textContent = t('versionsMatched', { v: [m.v.year, m.v.color, m.v.series, m.v.deco].filter(Boolean).join(' · ') });
+      } catch (e) { matchNote.textContent = ''; }
+    }, 700);
+  };
+  ['color', 'year', 'series', 'deco', 'code'].forEach(k => inputs[k].addEventListener('input', autoMatch));
+  const openVersionsFlow = () => {
+    const go = () => openVersions({ ...collect(), wikiUrl: it.wikiUrl }, { fill: applyVersion });
+    if (isFandom(it.wikiUrl)) go();
+    else openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; drawIcon(); setTimeout(go, 60); });
+  };
+  const ownCount = S.items.filter(o => o.id !== it.id && it.name && o.brand === it.brand && norm(o.name) === norm(it.name)).length;
+  const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')), iconBox, matchNote, ownCount > 0 && h('p', { class: 'small' }, t('ownVersions', { n: ownCount })),
     h('div', { class: 'actions', style: 'position:static' },
+      h('button', { type: 'button', class: 'btn small', onclick: () => openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; drawIcon(); autoMatch(); }) }, '🔎 ' + t('findOnWiki')),
+      h('button', { type: 'button', class: 'btn small', onclick: openVersionsFlow }, '🎨 ' + t('versionsBtn')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(wikiUrl(collect()), '_blank', 'noopener') }, '🔗 ' + t('wikiLink')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink'))),
     h('p', { class: 'small' }, t('valueNote')));
@@ -355,7 +548,7 @@ function shrink(file, max = 900) {
     img.onload = () => {
       const k = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
       c.toBlob(b => { URL.revokeObjectURL(u); b ? res(b) : rej(new Error('image')); }, 'image/jpeg', 0.82);
     };
     img.onerror = () => rej(new Error('image'));
@@ -433,11 +626,11 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 
 async function exportJSON() {
   const out = [];
-  for (const it of S.items) out.push({ ...it, photos: await Promise.all((it.photos || []).map(blobToDataUrl)) });
+  for (const it of S.items) out.push({ ...it, icon: it.icon ? await blobToDataUrl(it.icon) : null, photos: await Promise.all((it.photos || []).map(blobToDataUrl)) });
   download('zbirka-autica-' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 1, items: out })], { type: 'application/json' }));
   toast(t('exportDone'));
 }
-const TABLE_COLS = ['list', 'name', 'brand', 'series', 'year', 'code', 'number', 'color', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav'];
+const TABLE_COLS = ['list', 'name', 'brand', 'series', 'year', 'code', 'number', 'color', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav', 'wikiUrl', 'deco'];
 function tableRows() {
   const head = TABLE_COLS.slice();
   const rows = S.items.map(i => TABLE_COLS.map(c => c === 'tags' ? (i.tags || []).join('|') : c === 'fav' ? (i.fav ? 1 : 0) : (i[c] == null ? '' : i[c])));
@@ -492,11 +685,11 @@ function rowToItem(head, row, offset) {
   const brand = o.brand ? (BRANDS.find(b => norm(b) === norm(o.brand)) || o.brand) : 'Other';
   return {
     id: uid(), added: Date.now() + offset, photos: [], name: o.name, brand, series: o.series || '', year: isNaN(year) ? null : year,
-    code: o.code || '', number: o.number || '', color: o.color || '', scale: o.scale || '1:64',
+    code: o.code || '', number: o.number || '', color: o.color || '', deco: o.deco || '', scale: o.scale || '1:64',
     finish: /^(bez|loose|sfus|ohne|sans|sin|without|los)/.test(fin) ? 'loose' : /card|pack|blister|box|pakov|karta|boite|scatola|packung|obal/.test(fin) ? 'carded' : 'loose',
     hunt: /^sth|super/.test(hv) ? 'STH' : /^th|treasure/.test(hv) ? 'TH' : /chase/.test(hv) ? 'Chase' : '',
     qty: parseInt(o.qty, 10) || 1, barcode: (o.barcode || '').replace(/\s+/g, ''), price: o.price ? num(o.price) : null, date: o.date || '',
-    value: o.value ? num(o.value) : null, valueDate: o.valueDate || '', loc: o.loc || '',
+    value: o.value ? num(o.value) : null, valueDate: o.valueDate || '', loc: o.loc || '', wikiUrl: /^https?:\/\//.test(o.wikiUrl || '') ? o.wikiUrl : '',
     tags: (o.tags || '').split(/[|,;]/).map(s => s.trim()).filter(Boolean),
     notes: [o.notes, ...extra].filter(Boolean).join(' · '),
     fav: /^(1|true|yes|da|ja|oui|si|sì|x|❤)/i.test(o.fav || ''), list: /wish|zelj|želj|wunsch|souhait|deseo|desider|prani/i.test(o.list || '') ? 'wish' : 'garage',
@@ -542,7 +735,7 @@ async function importAny(file) {
       const data = JSON.parse(await file.text());
       if (!data.items) throw new Error('JSON?');
       const list = [];
-      for (const it of data.items) { it.photos = await Promise.all((it.photos || []).map(dataUrlToBlob)); list.push(it); }
+      for (const it of data.items) { it.photos = await Promise.all((it.photos || []).map(dataUrlToBlob)); it.icon = it.icon ? await dataUrlToBlob(it.icon) : null; list.push(it); }
       await DB.putMany(list); S.items = await DB.all(); render(); toast(t('importDone', { n: list.length }));
       return;
     }

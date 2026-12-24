@@ -1,5 +1,5 @@
 /* Offline keš: aplikacija radi i bez interneta. Povećaj VERSION kad menjaš fajlove. */
-const VERSION = 'zbirka-v2';
+const VERSION = 'zbirka-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
