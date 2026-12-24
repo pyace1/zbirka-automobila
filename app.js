@@ -751,11 +751,13 @@ const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onlo
 const dataUrlToBlob = async u => (await fetch(u)).blob();
 function download(name, blob) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); }
 const stamp = () => new Date().toISOString().slice(0, 10);
+/* Imena fajlova: "Diecast Model Collection - 2026-12-24.xlsx", "... - Backup 2026-12-24.json", "... - Empty Template.xlsx" */
+const FILE_NAME = 'Diecast Model Collection';
 
 async function exportJSON() {
   const out = [];
   for (const it of S.items) out.push({ ...it, icon: it.icon ? await blobToDataUrl(it.icon) : null, photos: await Promise.all((it.photos || []).map(blobToDataUrl)) });
-  download('zbirka-autica-' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 1, items: out })], { type: 'application/json' }));
+  download(FILE_NAME + ' - Backup ' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 1, items: out })], { type: 'application/json' }));
   toast(t('exportDone'));
 }
 const TABLE_COLS = ['list', 'name', 'brand', 'series', 'year', 'code', 'number', 'color', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav', 'wikiUrl', 'deco'];
@@ -769,18 +771,18 @@ async function exportTable(kind) {
     const { head, rows } = tableRows();
     if (kind === 'csv') {
       const esc = v => { const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-      download('zbirka-autica-' + stamp() + '.csv', new Blob(['\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' }));
+      download(FILE_NAME + ' - ' + stamp() + '.csv', new Blob(['\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' }));
     } else if (kind === 'xlsx') {
       toast(t('loading')); await loadLib('vendor/xlsx.full.min.js', 'XLSX');
-      const ws = XLSX.utils.aoa_to_sheet([head, ...rows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Zbirka');
-      download('zbirka-autica-' + stamp() + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const ws = XLSX.utils.aoa_to_sheet([head, ...rows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Collection');
+      download(FILE_NAME + ' - ' + stamp() + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     } else {
       toast(t('loading')); await loadLib('vendor/docx.umd.js', 'docx');
       const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, PageOrientation } = window.docx;
       const cell = (txt, bold) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: String(txt), bold, size: 16 })] })] });
       const table = new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [new TableRow({ tableHeader: true, children: head.map(x => cell(x, true)) }), ...rows.map(r => new TableRow({ children: r.map(x => cell(x, false)) }))] });
-      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [new Paragraph({ children: [new TextRun({ text: 'Zbirka autića', bold: true, size: 32 })] }), table] }] });
-      download('zbirka-autica-' + stamp() + '.docx', await Packer.toBlob(doc));
+      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [new Paragraph({ children: [new TextRun({ text: FILE_NAME, bold: true, size: 32 })] }), table] }] });
+      download(FILE_NAME + ' - ' + stamp() + '.docx', await Packer.toBlob(doc));
     }
     toast(t('exportDone'));
   } catch (e) { toast(e.message); }
@@ -798,13 +800,13 @@ function templateHelp() {
 }
 async function downloadTemplate(kind) {
   try {
-    if (kind === 'csv') download('template-zbirka.csv', new Blob(['\ufeff' + TEMPLATE_COLS.join(',') + '\n'], { type: 'text/csv' }));
+    if (kind === 'csv') download(FILE_NAME + ' - Empty Template.csv', new Blob(['\ufeff' + TEMPLATE_COLS.join(',') + '\n'], { type: 'text/csv' }));
     else if (kind === 'xlsx') {
       toast(t('loading')); await loadLib('vendor/xlsx.full.min.js', 'XLSX');
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([TEMPLATE_COLS]), 'Template');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(templateHelp()), 'Help');
-      download('template-zbirka.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      download(FILE_NAME + ' - Empty Template.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     } else {
       toast(t('loading')); await loadLib('vendor/docx.umd.js', 'docx');
       const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, PageOrientation } = window.docx;
@@ -813,7 +815,7 @@ async function downloadTemplate(kind) {
       const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [
         new Paragraph({ children: [new TextRun({ text: t('tplWordHint'), size: 20 })] }), tbl([TEMPLATE_COLS]),
         new Paragraph({ children: [new TextRun({ text: ' ', size: 20 })] }), tbl(templateHelp())] }] });
-      download('template-zbirka.docx', await Packer.toBlob(doc));
+      download(FILE_NAME + ' - Empty Template.docx', await Packer.toBlob(doc));
     }
     toast(t('exportDone'));
   } catch (e) { toast(e.message); }
