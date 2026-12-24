@@ -4,7 +4,7 @@ const LANG_NAMES = { sr: 'Srpski', en: 'English', de: 'Deutsch', sk: 'Slovenčin
 
 const I18N = {
 en: {
-  garage: 'Collection', wish: 'Wishlist', stats: 'Stats', more: 'More', addCar: 'Add car',
+  garage: 'Collections', wish: 'Wishlist', stats: 'Stats', more: 'More', addCar: 'Add car',
   searchGarage: 'Search all fields (e.g. "twin mill 2019 red")', searchWish: 'Search wishlist', searchHint: 'Tip: you can also use brand:matchbox year:2020 color:red',
   allBrands: 'All brands', sortNew: 'Newest', sortName: 'Name A–Z', sortYear: 'Year', sortValue: 'Value', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Favorites',
   nModels: '{m} models ({p} pieces)', filtered: 'filtered', notOwned: 'You do not own this one. Go ahead and buy it! 🙂', emptyList: 'Nothing here yet. Add your first car with +.', noResults: 'No results.',
@@ -20,7 +20,7 @@ en: {
   linksTitle: 'Look up', wikiLink: 'Wiki page', priceLink: 'Sold prices (eBay)', valueNote: 'The app cannot fetch live prices by itself. Open the sold-prices link, then type the value here.', loading: 'Loading…', exportJson: 'Backup (JSON + photos)', importFile: 'Choose file…',
 },
 sr: {
-  garage: 'Kolekcija', wish: 'Želje', stats: 'Statistika', more: 'Više', addCar: 'Dodaj auto',
+  garage: 'Kolekcije', wish: 'Želje', stats: 'Statistika', more: 'Više', addCar: 'Dodaj auto',
   searchGarage: 'Pretraga po svim poljima (npr. „twin mill 2019 crveni“)', searchWish: 'Pretraga želja', searchHint: 'Savet: može i marka:matchbox godina:2020 boja:crvena',
   allBrands: 'Sve marke', sortNew: 'Najnovije', sortName: 'Naziv A–Z', sortYear: 'Godina', sortValue: 'Vrednost', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Omiljeni',
   nModels: '{m} modela ({p} komada)', filtered: 'filtrirano', notOwned: 'Ovog auta nemaš. Slobodno ga kupi! 🙂', emptyList: 'Još nema ničega. Dodaj prvi auto dugmetom +.', noResults: 'Nema rezultata.',
@@ -36,7 +36,7 @@ sr: {
   linksTitle: 'Proveri', wikiLink: 'Wiki stranica', priceLink: 'Prodajne cene (eBay)', valueNote: 'Aplikacija sama ne može da povuče žive cene. Otvori link sa prodajnim cenama pa upiši vrednost ovde.', loading: 'Učitavanje…', exportJson: 'Kopija (JSON + slike)', importFile: 'Izaberi fajl…',
 },
 de: {
-  garage: 'Sammlung', wish: 'Wunschliste', stats: 'Statistik', more: 'Mehr', addCar: 'Auto hinzufügen',
+  garage: 'Sammlungen', wish: 'Wunschliste', stats: 'Statistik', more: 'Mehr', addCar: 'Auto hinzufügen',
   searchGarage: 'Alle Felder durchsuchen (z. B. „twin mill 2019 rot“)', searchWish: 'Wunschliste durchsuchen', searchHint: 'Tipp: auch marke:matchbox jahr:2020 farbe:rot',
   allBrands: 'Alle Marken', sortNew: 'Neueste', sortName: 'Name A–Z', sortYear: 'Jahr', sortValue: 'Wert', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Favoriten',
   nModels: '{m} Modelle ({p} Stück)', filtered: 'gefiltert', notOwned: 'Dieses Auto hast du nicht. Kauf es ruhig! 🙂', emptyList: 'Noch nichts da. Füge dein erstes Auto mit + hinzu.', noResults: 'Keine Treffer.',
@@ -52,7 +52,7 @@ de: {
   linksTitle: 'Nachschlagen', wikiLink: 'Wiki-Seite', priceLink: 'Verkaufspreise (eBay)', valueNote: 'Die App kann keine Live-Preise abrufen. Öffne den Link zu den Verkaufspreisen und trage den Wert hier ein.', loading: 'Lädt…', exportJson: 'Sicherung (JSON + Fotos)', importFile: 'Datei wählen…',
 },
 sk: {
-  garage: 'Zbierka', wish: 'Želania', stats: 'Štatistika', more: 'Viac', addCar: 'Pridať auto',
+  garage: 'Zbierky', wish: 'Želania', stats: 'Štatistika', more: 'Viac', addCar: 'Pridať auto',
   searchGarage: 'Hľadať vo všetkých poliach (napr. „twin mill 2019 červené“)', searchWish: 'Hľadať v želaniach', searchHint: 'Tip: funguje aj značka:matchbox rok:2020 farba:červená',
   allBrands: 'Všetky značky', sortNew: 'Najnovšie', sortName: 'Názov A–Z', sortYear: 'Rok', sortValue: 'Hodnota', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Obľúbené',
   nModels: '{m} modelov ({p} kusov)', filtered: 'filtrované', notOwned: 'Toto auto nemáš. Pokojne si ho kúp! 🙂', emptyList: 'Zatiaľ nič. Pridaj prvé auto tlačidlom +.', noResults: 'Žiadne výsledky.',
@@ -68,7 +68,7 @@ sk: {
   linksTitle: 'Vyhľadať', wikiLink: 'Wiki stránka', priceLink: 'Predajné ceny (eBay)', valueNote: 'Aplikácia nevie sama načítať živé ceny. Otvor odkaz na predajné ceny a hodnotu zadaj sem.', loading: 'Načítava sa…', exportJson: 'Záloha (JSON + fotky)', importFile: 'Vybrať súbor…',
 },
 hr: {
-  garage: 'Kolekcija', wish: 'Želje', stats: 'Statistika', more: 'Više', addCar: 'Dodaj auto',
+  garage: 'Kolekcije', wish: 'Želje', stats: 'Statistika', more: 'Više', addCar: 'Dodaj auto',
   searchGarage: 'Pretraga po svim poljima (npr. „twin mill 2019 crveni“)', searchWish: 'Pretraga želja', searchHint: 'Savjet: može i marka:matchbox godina:2020 boja:crvena',
   allBrands: 'Sve marke', sortNew: 'Najnovije', sortName: 'Naziv A–Z', sortYear: 'Godina', sortValue: 'Vrijednost', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Omiljeni',
   nModels: '{m} modela ({p} komada)', filtered: 'filtrirano', notOwned: 'Ovaj auto nemaš. Slobodno ga kupi! 🙂', emptyList: 'Još nema ničega. Dodaj prvi auto gumbom +.', noResults: 'Nema rezultata.',
@@ -84,7 +84,7 @@ hr: {
   linksTitle: 'Provjeri', wikiLink: 'Wiki stranica', priceLink: 'Prodajne cijene (eBay)', valueNote: 'Aplikacija sama ne može dohvatiti žive cijene. Otvori poveznicu s prodajnim cijenama pa upiši vrijednost ovdje.', loading: 'Učitavanje…', exportJson: 'Kopija (JSON + slike)', importFile: 'Odaberi datoteku…',
 },
 es: {
-  garage: 'Colección', wish: 'Deseos', stats: 'Estadísticas', more: 'Más', addCar: 'Añadir coche',
+  garage: 'Colecciones', wish: 'Deseos', stats: 'Estadísticas', more: 'Más', addCar: 'Añadir coche',
   searchGarage: 'Buscar en todos los campos (p. ej. «twin mill 2019 rojo»)', searchWish: 'Buscar en deseos', searchHint: 'Consejo: también marca:matchbox año:2020 color:rojo',
   allBrands: 'Todas las marcas', sortNew: 'Más recientes', sortName: 'Nombre A–Z', sortYear: 'Año', sortValue: 'Valor', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Favoritos',
   nModels: '{m} modelos ({p} piezas)', filtered: 'filtrado', notOwned: 'No tienes este coche. ¡Cómpralo! 🙂', emptyList: 'Aún no hay nada. Añade tu primer coche con +.', noResults: 'Sin resultados.',
@@ -100,7 +100,7 @@ es: {
   linksTitle: 'Consultar', wikiLink: 'Página wiki', priceLink: 'Precios vendidos (eBay)', valueNote: 'La app no puede obtener precios en vivo. Abre el enlace de precios vendidos y escribe aquí el valor.', loading: 'Cargando…', exportJson: 'Copia (JSON + fotos)', importFile: 'Elegir archivo…',
 },
 fr: {
-  garage: 'Collection', wish: 'Souhaits', stats: 'Stats', more: 'Plus', addCar: 'Ajouter une voiture',
+  garage: 'Collections', wish: 'Souhaits', stats: 'Stats', more: 'Plus', addCar: 'Ajouter une voiture',
   searchGarage: 'Rechercher dans tous les champs (ex. « twin mill 2019 rouge »)', searchWish: 'Rechercher dans les souhaits', searchHint: 'Astuce : aussi marque:matchbox année:2020 couleur:rouge',
   allBrands: 'Toutes les marques', sortNew: 'Plus récentes', sortName: 'Nom A–Z', sortYear: 'Année', sortValue: 'Valeur', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Favoris',
   nModels: '{m} modèles ({p} pièces)', filtered: 'filtré', notOwned: 'Vous n’avez pas cette voiture. Achetez-la ! 🙂', emptyList: 'Rien pour l’instant. Ajoutez votre première voiture avec +.', noResults: 'Aucun résultat.',
@@ -116,7 +116,7 @@ fr: {
   linksTitle: 'Consulter', wikiLink: 'Page wiki', priceLink: 'Prix vendus (eBay)', valueNote: 'L’appli ne peut pas récupérer les prix en direct. Ouvrez le lien des prix vendus puis saisissez la valeur ici.', loading: 'Chargement…', exportJson: 'Sauvegarde (JSON + photos)', importFile: 'Choisir un fichier…',
 },
 it: {
-  garage: 'Collezione', wish: 'Desideri', stats: 'Statistiche', more: 'Altro', addCar: 'Aggiungi auto',
+  garage: 'Collezioni', wish: 'Desideri', stats: 'Statistiche', more: 'Altro', addCar: 'Aggiungi auto',
   searchGarage: 'Cerca in tutti i campi (es. «twin mill 2019 rosso»)', searchWish: 'Cerca nei desideri', searchHint: 'Suggerimento: anche marca:matchbox anno:2020 colore:rosso',
   allBrands: 'Tutte le marche', sortNew: 'Più recenti', sortName: 'Nome A–Z', sortYear: 'Anno', sortValue: 'Valore', chipHunt: '🔥 TH/STH/Chase', chipFav: '♥ Preferiti',
   nModels: '{m} modelli ({p} pezzi)', filtered: 'filtrato', notOwned: 'Non hai questa auto. Comprala pure! 🙂', emptyList: 'Ancora niente. Aggiungi la prima auto con +.', noResults: 'Nessun risultato.',
@@ -639,6 +639,9 @@ for (const [lang, extra] of Object.entries(I18N_EXTRA8)) Object.assign(I18N[lang
 /* Razlike direktno na listi */
 const I18N_EXTRA9 = {"en": {"vsLabel": "Show differences vs", "vsNone": "— none —", "vsSummary": "{b} also in \"{c}\" · {o} only here · {m} missing here", "vsFAll": "All", "vsFOnly": "Only here", "vsFBoth": "In both", "vsOpen": "Full comparison", "vsAlso": "also in \"{c}\"", "vsNotIn": "not in \"{c}\""}, "sr": {"vsLabel": "Prikaži razlike prema", "vsNone": "— ništa —", "vsSummary": "{b} ima i „{c}“ · {o} samo ovde · {m} ovde fali", "vsFAll": "Sve", "vsFOnly": "Samo ovde", "vsFBoth": "U obe", "vsOpen": "Celo poređenje", "vsAlso": "ima i „{c}“", "vsNotIn": "nema ga „{c}“"}, "de": {"vsLabel": "Unterschiede zeigen zu", "vsNone": "— keine —", "vsSummary": "{b} auch bei „{c}“ · {o} nur hier · {m} fehlen hier", "vsFAll": "Alle", "vsFOnly": "Nur hier", "vsFBoth": "In beiden", "vsOpen": "Ganzer Vergleich", "vsAlso": "auch bei „{c}“", "vsNotIn": "nicht bei „{c}“"}, "sk": {"vsLabel": "Zobraziť rozdiely voči", "vsNone": "— nič —", "vsSummary": "{b} má aj „{c}“ · {o} len tu · {m} tu chýba", "vsFAll": "Všetko", "vsFOnly": "Len tu", "vsFBoth": "V oboch", "vsOpen": "Celé porovnanie", "vsAlso": "má aj „{c}“", "vsNotIn": "nemá ho „{c}“"}, "hr": {"vsLabel": "Prikaži razlike prema", "vsNone": "— ništa —", "vsSummary": "{b} ima i „{c}“ · {o} samo ovdje · {m} ovdje fali", "vsFAll": "Sve", "vsFOnly": "Samo ovdje", "vsFBoth": "U obje", "vsOpen": "Cijela usporedba", "vsAlso": "ima i „{c}“", "vsNotIn": "nema ga „{c}“"}, "es": {"vsLabel": "Mostrar diferencias con", "vsNone": "— ninguna —", "vsSummary": "{b} también en «{c}» · {o} solo aquí · {m} faltan aquí", "vsFAll": "Todo", "vsFOnly": "Solo aquí", "vsFBoth": "En ambas", "vsOpen": "Comparación completa", "vsAlso": "también en «{c}»", "vsNotIn": "no está en «{c}»"}, "fr": {"vsLabel": "Afficher les différences avec", "vsNone": "— aucune —", "vsSummary": "{b} aussi dans « {c} » · {o} seulement ici · {m} manquent ici", "vsFAll": "Tout", "vsFOnly": "Seulement ici", "vsFBoth": "Dans les deux", "vsOpen": "Comparaison complète", "vsAlso": "aussi dans « {c} »", "vsNotIn": "absent de « {c} »"}, "it": {"vsLabel": "Mostra differenze con", "vsNone": "— nessuna —", "vsSummary": "{b} anche in «{c}» · {o} solo qui · {m} mancano qui", "vsFAll": "Tutto", "vsFOnly": "Solo qui", "vsFBoth": "In entrambe", "vsOpen": "Confronto completo", "vsAlso": "anche in «{c}»", "vsNotIn": "non in «{c}»"}};
 for (const [lang, extra] of Object.entries(I18N_EXTRA9)) Object.assign(I18N[lang], extra);
+/* Zajednički modeli */
+const I18N_EXTRA10 = {"en": {"vsSharedList": "Shared by both ({n})", "vsOnlyList": "Only in this collection ({n})", "vsMissList": "Missing here, the other has ({n})"}, "sr": {"vsSharedList": "Imaju obe kolekcije ({n})", "vsOnlyList": "Samo u ovoj kolekciji ({n})", "vsMissList": "Ovde fali, druga ima ({n})"}, "de": {"vsSharedList": "In beiden vorhanden ({n})", "vsOnlyList": "Nur in dieser Sammlung ({n})", "vsMissList": "Fehlt hier, die andere hat es ({n})"}, "sk": {"vsSharedList": "Majú obe zbierky ({n})", "vsOnlyList": "Len v tejto zbierke ({n})", "vsMissList": "Tu chýba, druhá to má ({n})"}, "hr": {"vsSharedList": "Imaju obje kolekcije ({n})", "vsOnlyList": "Samo u ovoj kolekciji ({n})", "vsMissList": "Ovdje fali, druga ima ({n})"}, "es": {"vsSharedList": "Las dos tienen ({n})", "vsOnlyList": "Solo en esta colección ({n})", "vsMissList": "Aquí faltan, la otra los tiene ({n})"}, "fr": {"vsSharedList": "Présents dans les deux ({n})", "vsOnlyList": "Seulement dans cette collection ({n})", "vsMissList": "Manquent ici, l’autre les a ({n})"}, "it": {"vsSharedList": "Presenti in entrambe ({n})", "vsOnlyList": "Solo in questa collezione ({n})", "vsMissList": "Mancano qui, l’altra li ha ({n})"}};
+for (const [lang, extra] of Object.entries(I18N_EXTRA10)) Object.assign(I18N[lang], extra);
 /* Ime modela iz wikija */
 const I18N_EXTRA4 = {
   en: { nameFromWiki: 'Name set from wiki: {n}', iconsRenamed: ' · names corrected from wiki: {r}' },

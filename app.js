@@ -602,13 +602,18 @@ function renderList(view) {
   let vsInfo = null;
   if (list === 'garage' && S.vs) {
     const key = cmpKey(), other = inCol(S.vs).filter(i => i.list === 'garage'), ok = new Set(other.map(key)), mk = new Set(base.map(key));
-    vsInfo = { key, ok, name: colName(S.vs), both: base.filter(i => ok.has(key(i))).length, only: base.filter(i => !ok.has(key(i))).length, missing: new Set(other.filter(i => !mk.has(key(i))).map(key)).size };
+    const uniq = arr => [...new Map(arr.map(i => [key(i), i])).values()].sort((x, y) => norm(x.name).localeCompare(norm(y.name)));
+    const bothL = uniq(base.filter(i => ok.has(key(i)))), onlyL = uniq(base.filter(i => !ok.has(key(i)))), missL = uniq(other.filter(i => !mk.has(key(i))));
+    vsInfo = { key, ok, name: colName(S.vs), both: base.filter(i => ok.has(key(i))).length, only: base.filter(i => !ok.has(key(i))).length, missing: missL.length };
+    const lst = (titleKey, arr, open) => h('details', open ? { open: true } : {}, h('summary', {}, t(titleKey, { n: arr.length })),
+      arr.length ? h('ul', { class: 'vslist' }, arr.map(i => h('li', {}, h('b', {}, i.name || '—'), h('span', { class: 'small' }, ' ' + [i.brand, i.scale && i.scale !== DEFAULT_SCALE ? i.scale : '', i.year, i.color].filter(Boolean).join(' · '))))) : h('p', { class: 'small' }, t('cmpNone')));
     S.vsFilter = S.vsFilter || 'all';
     view.append(h('div', { class: 'totalbar vssum' },
       h('div', {}, t('vsSummary', { b: vsInfo.both, o: vsInfo.only, m: vsInfo.missing, c: vsInfo.name })),
       h('div', { class: 'filters', style: 'margin:8px 0 0' },
         [['all', 'vsFAll'], ['only', 'vsFOnly'], ['both', 'vsFBoth']].map(([v, k]) => h('button', { class: 'chip' + (S.vsFilter === v ? ' on' : ''), onclick: () => { S.vsFilter = v; render(); } }, t(k))),
-        h('button', { class: 'chip', onclick: () => { S.cmpA = S.col; S.cmpB = S.vs; S.tab = 'compare'; render(); } }, '⚖️ ' + t('vsOpen')))));
+        h('button', { class: 'chip', onclick: () => { S.cmpA = S.col; S.cmpB = S.vs; S.tab = 'compare'; render(); } }, '⚖️ ' + t('vsOpen'))),
+      lst('vsSharedList', bothL, true), lst('vsOnlyList', onlyL), lst('vsMissList', missL)));
   }
   view.append(h('div', { class: 'search' }, search,
     list === 'wish' && h('button', { type: 'button', class: 'btn small ebaybtn', title: t('ebayHint'), onclick: () => { if (!S.q.trim()) { toast(t('ebayEmpty')); return; } window.open(ebayBuyUrl({ name: S.q }), '_blank', 'noopener'); } }, '🛒 eBay')),

@@ -118,3 +118,7 @@ video{width:100%;border-radius:12px;background:#000}
 .vsboth{color:var(--ok);font-weight:600}
 .vsonly{color:var(--warn);font-weight:600}
 .vssum{font-size:.92rem}
+
+.vssum details{margin-top:8px}
+.vssum summary{cursor:pointer;font-weight:600}
+.vslist{margin:6px 0 0;padding-left:18px;max-height:200px;overflow:auto;font-size:.88rem}
