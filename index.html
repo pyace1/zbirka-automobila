@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#d32f2f">
+<meta name="description" content="Lična kolekcija autića: Hot Wheels, Matchbox, Majorette i drugi. Bez reklama, podaci ostaju na tvom telefonu.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<title>Zbirka autića</title>
+</head>
+<body>
+<header class="top">
+  <h1 id="title">Garaža</h1>
+  <div class="top-actions" id="topActions"></div>
+</header>
+
+<main id="view"></main>
+
+<button id="fab" class="fab" aria-label="Dodaj auto">+</button>
+
+<nav class="tabs" id="tabs"></nav>
+
+<dialog id="formDlg"></dialog>
+<dialog id="scanDlg"></dialog>
+<div id="toast" class="toast" role="status"></div>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

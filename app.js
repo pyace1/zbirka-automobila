@@ -1,0 +1,574 @@
+'use strict';
+/* Zbirka autića: lokalna kolekcija (IndexedDB), bez servera, bez naloga, bez reklama, bez ograničenja broja modela. */
+
+const BRANDS = ['Hot Wheels', 'Matchbox', 'Majorette', 'Mini GT', 'Tomica', 'Maisto', 'Bburago', 'Jada', 'Greenlight', 'Johnny Lightning', 'Siku', 'Welly', 'Corgi', 'Schuco', 'Tarmac Works', 'Kaido House', 'Inno64', 'Pop Race', 'Other'];
+const HUNTS = ['', 'TH', 'STH', 'Chase'];
+const CURRENCIES = ['RSD', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'PLN', 'HUF', 'HRK', 'BAM'];
+
+/* ---------- Pomoćne ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return el;
+}
+const norm = s => String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'dj').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const num = v => { const m = String(v == null ? '' : v).replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
+
+/* ---------- Jezik ---------- */
+function detectLang() {
+  if (localStorage.lang && I18N[localStorage.lang]) return localStorage.lang;
+  const n = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  if (I18N[n]) return n;
+  if (['bs', 'sh', 'cnr'].includes(n)) return 'sr';
+  return 'en';
+}
+const S = {
+  items: [], tab: 'garage', q: '', brand: '', onlyHunt: false, onlyFav: false, sort: 'new',
+  layout: localStorage.layout || 'grid', currency: localStorage.currency || 'RSD', lang: detectLang(),
+};
+function t(key, vars) {
+  let s = (I18N[S.lang] && I18N[S.lang][key]) || I18N.en[key] || key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace('{' + k + '}', v);
+  return s;
+}
+const money = n => (n || n === 0) ? new Intl.NumberFormat(S.lang, { maximumFractionDigits: 2 }).format(n) + ' ' + S.currency : '—';
+const hunt = v => v || t('regular');
+
+function toast(msg) {
+  const el = $('#toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+/* ---------- Baza (IndexedDB) ---------- */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const rq = indexedDB.open('zbirka-autica', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('items', { keyPath: 'id' });
+      rq.onsuccess = () => { DB.db = rq.result; res(); };
+      rq.onerror = () => rej(rq.error);
+    });
+  },
+  store(mode) { return DB.db.transaction('items', mode).objectStore('items'); },
+  run(mode, fn) { return new Promise((res, rej) => { const r = fn(DB.store(mode)); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  all() { return DB.run('readonly', s => s.getAll()); },
+  put(it) { return DB.run('readwrite', s => s.put(it)); },
+  del(id) { return DB.run('readwrite', s => s.delete(id)); },
+  clear() { return DB.run('readwrite', s => s.clear()); },
+  putMany(list) {
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction('items', 'readwrite'); const st = tx.objectStore('items');
+      list.forEach(i => st.put(i)); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    });
+  },
+};
+
+const urlCache = new Map();
+function photoUrl(it, i) {
+  const k = it.id + ':' + i + ':' + (it.photos[i] && it.photos[i].size);
+  if (!urlCache.has(k)) urlCache.set(k, URL.createObjectURL(it.photos[i]));
+  return urlCache.get(k);
+}
+
+/* ---------- Pretraga po SVIM poljima ---------- */
+const FIELD_ALIASES = {
+  name: ['name', 'naziv', 'model', 'ime', 'nom', 'nombre', 'nome', 'nazov', 'nazwa'],
+  brand: ['brand', 'marka', 'marke', 'marque', 'marca', 'znacka', 'make'],
+  series: ['series', 'serija', 'serie', 'sezona'],
+  year: ['year', 'godina', 'jahr', 'annee', 'an', 'ano', 'anno', 'rok'],
+  code: ['code', 'kod', 'sifra', 'sku', 'toy'],
+  number: ['number', 'broj', 'nummer', 'numero', 'cislo'],
+  color: ['color', 'colour', 'boja', 'farbe', 'couleur', 'colore', 'farba', 'barva'],
+  scale: ['scale', 'razmera', 'mjerilo', 'massstab', 'echelle', 'escala', 'scala', 'mierka'],
+  finish: ['finish', 'condition', 'stanje', 'zustand', 'etat', 'estado', 'condizione', 'stav'],
+  hunt: ['hunt', 'special', 'posebno', 'chase'],
+  qty: ['qty', 'kolicina', 'menge', 'quantite', 'cantidad', 'quantita', 'mnozstvo'],
+  barcode: ['barcode', 'barkod', 'ean', 'upc'],
+  price: ['price', 'cena', 'cijena', 'preis', 'prix', 'precio', 'prezzo'],
+  date: ['date', 'datum', 'fecha', 'data'],
+  value: ['value', 'vrednost', 'vrijednost', 'wert', 'valeur', 'valor', 'valore', 'hodnota'],
+  loc: ['loc', 'location', 'lokacija', 'ort', 'lieu', 'lugar', 'posizione', 'miesto'],
+  tags: ['tag', 'tags', 'oznaka', 'oznake', 'etiketten', 'etiquettes', 'etiquetas', 'stitky'],
+  notes: ['notes', 'note', 'beleske', 'bilješke', 'notizen', 'notas', 'poznamky', 'napomena'],
+};
+const ALIAS_TO_FIELD = {};
+for (const [f, list] of Object.entries(FIELD_ALIASES)) list.forEach(a => { ALIAS_TO_FIELD[norm(a)] = f; });
+
+function haystack(it) {
+  if (it._hs) return it._hs;
+  const parts = [it.name, it.brand, it.series, it.year, it.code, it.number, it.color, it.scale, it.finish, it.finish === 'carded' ? 'carded boxed blister pakovanju' : 'loose',
+    it.hunt, it.qty, it.barcode, it.price, it.date, it.value, it.loc, (it.tags || []).join(' '), it.notes, it.list, it.fav ? 'favorite omiljeni' : ''];
+  Object.defineProperty(it, '_hs', { value: norm(parts.join(' ')), enumerable: false, configurable: true });
+  return it._hs;
+}
+function fieldText(it, f) { return norm(f === 'tags' ? (it.tags || []).join(' ') : it[f]); }
+function matches(it, q) {
+  const tokens = q.trim().split(/\s+/).filter(Boolean);
+  for (const tok of tokens) {
+    const m = tok.match(/^([^:]+):(.+)$/);
+    const f = m && ALIAS_TO_FIELD[norm(m[1])];
+    if (f) { if (!fieldText(it, f).includes(norm(m[2]))) return false; }
+    else { const w = norm(tok); if (w && !haystack(it).includes(w)) return false; }
+  }
+  return true;
+}
+function findDuplicates(item, pool = S.items) {
+  return pool.filter(o => o.id !== item.id && o.list === 'garage' && (
+    (item.barcode && o.barcode && item.barcode === o.barcode) ||
+    (item.code && o.code && norm(item.code) === norm(o.code)) ||
+    (norm(o.name) === norm(item.name) && o.brand === item.brand && (!item.year || !o.year || item.year === o.year) && norm(o.color) === norm(item.color))
+  ));
+}
+
+/* ---------- Wiki i cena ---------- */
+function wikiUrl(it) {
+  const q = encodeURIComponent([it.name].filter(Boolean).join(' '));
+  if (it.brand === 'Hot Wheels') return `https://hotwheels.fandom.com/wiki/Special:Search?query=${q}`;
+  if (it.brand === 'Matchbox') return `https://matchbox.fandom.com/wiki/Special:Search?query=${q}`;
+  return `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent([it.brand, it.name].filter(Boolean).join(' '))}`;
+}
+function priceUrl(it) {
+  const q = encodeURIComponent([it.brand, it.name, it.year, it.color].filter(Boolean).join(' '));
+  return `https://www.ebay.com/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1`;
+}
+
+/* ---------- Prikaz ---------- */
+function renderTabs() {
+  const tabs = [['garage', '🚗'], ['wish', '⭐'], ['stats', '📊'], ['more', '⚙️']];
+  $('#tabs').replaceChildren(...tabs.map(([id, ic]) => h('button', { 'data-tab': id, class: S.tab === id ? 'on' : '' }, h('span', {}, ic), t(id))));
+  $('#fab').setAttribute('aria-label', t('addCar'));
+}
+function setTab(tab) { S.tab = tab; render(); }
+
+function render() {
+  document.documentElement.lang = S.lang;
+  renderTabs();
+  $('#fab').classList.toggle('hide', S.tab === 'stats' || S.tab === 'more');
+  const view = $('#view'); view.replaceChildren();
+  const ta = $('#topActions'); ta.replaceChildren();
+  $('#title').textContent = t(S.tab);
+  if (S.tab === 'garage' || S.tab === 'wish') {
+    ta.append(h('button', { 'aria-label': t('scanBtn'), title: t('scanBtn'), onclick: () => openScan(code => { S.q = code; render(); }) }, '📷'),
+      h('button', { 'aria-label': t('viewBtn'), title: t('viewBtn'), onclick: () => { S.layout = S.layout === 'grid' ? 'list' : 'grid'; localStorage.layout = S.layout; render(); } }, S.layout === 'grid' ? '☰' : '▦'));
+    renderList(view);
+  } else if (S.tab === 'stats') renderStats(view);
+  else renderMore(view);
+}
+
+function renderList(view) {
+  const list = S.tab;
+  const base = S.items.filter(i => i.list === list);
+  const brandsUsed = [...new Set(base.map(i => i.brand).filter(Boolean))].sort();
+
+  const search = h('input', { type: 'search', placeholder: t(list === 'garage' ? 'searchGarage' : 'searchWish'), title: t('searchHint'), value: S.q,
+    oninput: e => {
+      S.q = e.target.value; clearTimeout(renderList.t);
+      renderList.t = setTimeout(() => { const pos = e.target.selectionStart; render(); const n = $('#view input[type=search]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 220);
+    } });
+  view.append(h('div', { class: 'search' }, search), h('div', { class: 'small', style: 'margin:-4px 0 8px' }, t('searchHint')));
+
+  view.append(h('div', { class: 'filters' },
+    h('select', { onchange: e => { S.brand = e.target.value; render(); } }, h('option', { value: '' }, t('allBrands')), brandsUsed.map(b => h('option', { value: b, selected: b === S.brand }, b))),
+    h('select', { onchange: e => { S.sort = e.target.value; render(); } }, [['new', 'sortNew'], ['name', 'sortName'], ['year', 'sortYear'], ['value', 'sortValue']].map(([v, k]) => h('option', { value: v, selected: v === S.sort }, t(k)))),
+    h('button', { class: 'chip' + (S.onlyHunt ? ' on' : ''), onclick: () => { S.onlyHunt = !S.onlyHunt; render(); } }, t('chipHunt')),
+    h('button', { class: 'chip' + (S.onlyFav ? ' on' : ''), onclick: () => { S.onlyFav = !S.onlyFav; render(); } }, t('chipFav'))));
+
+  const items = base.filter(i => (!S.q || matches(i, S.q)) && (!S.brand || i.brand === S.brand) && (!S.onlyHunt || i.hunt) && (!S.onlyFav || i.fav));
+  const cmp = { new: (a, b) => b.added - a.added, name: (a, b) => norm(a.name).localeCompare(norm(b.name)), year: (a, b) => (b.year || 0) - (a.year || 0), value: (a, b) => (b.value || 0) - (a.value || 0) };
+  items.sort(cmp[S.sort]);
+
+  const pieces = items.reduce((s, i) => s + (i.qty || 1), 0);
+  view.append(h('div', { class: 'summary' }, t('nModels', { m: items.length, p: pieces }) + (S.q || S.brand || S.onlyHunt || S.onlyFav ? ' — ' + t('filtered') : '')));
+
+  if (!items.length) {
+    view.append(h('div', { class: 'empty' }, base.length ? t('noResults') + (list === 'garage' && S.q ? ' ' + t('notOwned') : '') : t('emptyList')));
+    return;
+  }
+  const grid = h('div', { class: 'grid' + (S.layout === 'list' ? ' list' : '') });
+  for (const it of items) {
+    grid.append(h('div', { class: 'card', onclick: () => openForm(it) },
+      h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : '🏎️'),
+      it.hunt && h('span', { class: 'badge' }, it.hunt),
+      it.qty > 1 && h('span', { class: 'badge qty' }, '×' + it.qty),
+      h('div', { class: 'info' },
+        h('div', { class: 'nm' }, it.name || '—'),
+        h('div', { class: 'sub' }, [it.brand, it.series, it.year].filter(Boolean).join(' · ')),
+        h('div', { class: 'sub' }, it.value != null ? money(it.value) : ''),
+        h('a', { class: 'wikilink', href: wikiUrl(it), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, '🔗 Wiki')),
+      it.fav && h('span', { class: 'fav' }, '❤️')));
+  }
+  view.append(grid);
+}
+
+const kpi = (b, s) => h('div', { class: 'kpi' }, h('b', {}, b), h('span', {}, s));
+function renderStats(view) {
+  const g = S.items.filter(i => i.list === 'garage');
+  const pieces = g.reduce((s, i) => s + (i.qty || 1), 0);
+  const spent = g.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
+  const worth = g.reduce((s, i) => s + (i.value != null ? i.value : (i.price || 0)) * (i.qty || 1), 0);
+  view.append(h('div', { class: 'kpis' },
+    kpi(pieces, t('kPieces', { m: g.length })), kpi(money(spent), t('kSpent')), kpi(money(worth), t('kWorth')), kpi(g.filter(i => i.hunt).length, t('kHunts')),
+    kpi(S.items.filter(i => i.list === 'wish').length, t('kWish')), kpi(g.filter(i => i.fav).length, t('kFavs'))));
+  const group = (titleKey, keyFn) => {
+    const m = new Map();
+    for (const i of g) { const k = keyFn(i) || '—'; m.set(k, (m.get(k) || 0) + (i.qty || 1)); }
+    const rows = [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const max = rows.length ? rows[0][1] : 1;
+    const p = h('div', { class: 'panel' }, h('h2', {}, t(titleKey)));
+    if (!rows.length) p.append(h('div', { class: 'small' }, t('noData')));
+    rows.forEach(([k, v]) => p.append(h('div', { class: 'bar' }, h('span', { class: 'l' }, k), h('i', { style: `width:${Math.max(4, v / max * 100)}px;max-width:45%` }), h('span', { class: 'v' }, v))));
+    view.append(p);
+  };
+  group('byBrand', i => i.brand); group('bySeries', i => i.series); group('byYear', i => i.year); group('byColor', i => i.color); group('byLoc', i => i.loc);
+  const top = [...g].filter(i => i.value).sort((a, b) => b.value - a.value).slice(0, 5);
+  if (top.length) view.append(h('div', { class: 'panel' }, h('h2', {}, t('topValue')), top.map(i => h('div', { class: 'found' }, h('b', {}, i.name), h('span', { class: 'small' }, i.brand || ''), h('span', { style: 'margin-left:auto' }, money(i.value))))));
+}
+
+function renderMore(view) {
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('language')),
+    h('select', { onchange: e => { S.lang = e.target.value; localStorage.lang = S.lang; render(); } }, Object.entries(LANG_NAMES).map(([c, n]) => h('option', { value: c, selected: c === S.lang }, n)))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('currency')),
+    h('select', { onchange: e => { S.currency = e.target.value; localStorage.currency = S.currency; } }, CURRENCIES.map(c => h('option', { selected: c === S.currency }, c)))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('backupTitle')), h('p', { class: 'small' }, t('backupText')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: exportJSON }, t('exportJson')))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('exportTitle')),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn sec', onclick: () => exportTable('csv') }, 'CSV'), h('button', { class: 'btn sec', onclick: () => exportTable('xlsx') }, 'Excel'), h('button', { class: 'btn sec', onclick: () => exportTable('docx') }, 'Word'))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('importTitle')), h('p', { class: 'small' }, t('importHint')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => pickFile('.csv,.tsv,.txt,.xlsx,.xls,.docx,.json,text/csv,application/json', importAny) }, t('importFile')))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('danger')),
+    h('button', { class: 'btn danger', onclick: async () => { if (confirm(t('wipeC1')) && confirm(t('wipeC2'))) { await DB.clear(); S.items = []; render(); toast(t('deleted')); } } }, t('wipe'))));
+  view.append(h('p', { class: 'small' }, t('footer')));
+}
+
+/* ---------- Forma (dodaj / izmeni) ---------- */
+const FIELDS = [
+  ['name', 'fName', 'text'], ['brand', 'fBrand', 'brand'], ['series', 'fSeries', 'text'], ['year', 'fYear', 'int'],
+  ['code', 'fCode', 'text'], ['number', 'fNumber', 'text'], ['color', 'fColor', 'text'], ['scale', 'fScale', 'text'],
+  ['finish', 'fCondition', 'finish'], ['hunt', 'fSpecial', 'hunt'], ['qty', 'fQty', 'int'], ['barcode', 'fBarcode', 'barcode'],
+  ['price', 'fPrice', 'dec'], ['date', 'fDate', 'date'], ['value', 'fValue', 'dec'], ['valueDate', 'fValueDate', 'date'], ['loc', 'fLoc', 'text'],
+];
+
+function openForm(existing, preset = {}) {
+  const dlg = $('#formDlg');
+  const it = existing
+    ? { ...existing, photos: [...(existing.photos || [])], tags: [...(existing.tags || [])] }
+    : { id: uid(), list: S.tab === 'wish' ? 'wish' : 'garage', brand: 'Hot Wheels', finish: 'loose', qty: 1, hunt: '', tags: [], photos: [], fav: false, added: Date.now(), scale: '1:64', ...preset };
+  const inputs = {};
+  const mk = ([key, labelKey, type]) => {
+    let el;
+    if (type === 'brand') el = h('select', {}, [...new Set([...BRANDS, it.brand].filter(Boolean))].map(b => h('option', { selected: b === it.brand }, b)));
+    else if (type === 'finish') el = h('select', {}, [['loose', t('loose')], ['carded', t('carded')]].map(([v, l]) => h('option', { value: v, selected: v === it.finish }, l)));
+    else if (type === 'hunt') el = h('select', {}, HUNTS.map(v => h('option', { value: v, selected: v === it.hunt }, hunt(v))));
+    else if (type === 'int') el = h('input', { type: 'number', inputmode: 'numeric', value: it[key] ?? '' });
+    else if (type === 'dec') el = h('input', { type: 'text', inputmode: 'decimal', value: it[key] ?? '' });
+    else if (type === 'date') el = h('input', { type: 'date', value: it[key] || '' });
+    else if (type === 'barcode') el = h('input', { type: 'text', inputmode: 'numeric', value: it.barcode || '' });
+    else el = h('input', { type: 'text', value: it[key] || '' });
+    inputs[key] = el;
+    return h('div', {}, h('label', {}, t(labelKey)), key === 'barcode'
+      ? h('div', { style: 'display:flex;gap:6px' }, el, h('button', { type: 'button', class: 'btn sec small', onclick: () => openScan(code => { el.value = code; check(); }) }, '📷'))
+      : el);
+  };
+  const tagsEl = h('input', { type: 'text', value: it.tags.join(', '), placeholder: t('tagsHint') });
+  const notesEl = h('textarea', {}, it.notes || '');
+  const warn = h('div');
+  const photosEl = h('div', { class: 'photos' });
+  const drawPhotos = () => {
+    photosEl.replaceChildren();
+    it.photos.forEach((p, i) => photosEl.append(h('div', { class: 'ph' }, h('img', { src: URL.createObjectURL(p), alt: '' }), h('button', { type: 'button', 'aria-label': 'x', onclick: () => { it.photos.splice(i, 1); drawPhotos(); } }, '×'))));
+    if (it.photos.length < 4) photosEl.append(h('div', { class: 'ph add', onclick: () => pickFile('image/*', async f => { it.photos.push(await shrink(f)); drawPhotos(); }) }, '＋'));
+  };
+  drawPhotos();
+
+  const collect = () => {
+    const o = { ...it };
+    for (const [key, , type] of FIELDS) {
+      const v = inputs[key].value.trim();
+      o[key] = type === 'int' ? (v === '' ? null : parseInt(v, 10)) : type === 'dec' ? (v === '' ? null : num(v)) : v;
+    }
+    o.qty = o.qty || 1;
+    o.tags = tagsEl.value.split(',').map(s => s.trim()).filter(Boolean);
+    o.notes = notesEl.value.trim();
+    return o;
+  };
+  const check = () => {
+    warn.replaceChildren();
+    const o = collect();
+    if (!o.name && !o.barcode && !o.code) return;
+    const d = findDuplicates(o);
+    if (d.length && o.list === 'garage') warn.append(h('div', { class: 'warn' }, t('dupWarn'), d.slice(0, 3).map(x => `${x.name} (${[x.brand, x.year, x.color].filter(Boolean).join(', ')})`).join('; ')));
+  };
+  const fieldEls = FIELDS.map(mk);
+  ['name', 'brand', 'year', 'code', 'color', 'barcode'].forEach(k => { inputs[k].addEventListener('input', check); inputs[k].addEventListener('change', check); });
+  inputs.value.addEventListener('input', () => { inputs.valueDate.value = new Date().toISOString().slice(0, 10); });
+
+  const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')),
+    h('div', { class: 'actions', style: 'position:static' },
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(wikiUrl(collect()), '_blank', 'noopener') }, '🔗 ' + t('wikiLink')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink'))),
+    h('p', { class: 'small' }, t('valueNote')));
+
+  const save = async () => {
+    const o = collect();
+    if (!o.name) { toast(t('enterName')); inputs.name.focus(); return; }
+    if (!existing && o.list === 'garage' && findDuplicates(o).length && !confirm(t('dupConfirm'))) return;
+    await DB.put(o);
+    const i = S.items.findIndex(x => x.id === o.id); if (i >= 0) S.items[i] = o; else S.items.push(o);
+    dlg.close(); render(); toast(t('saved'));
+  };
+
+  dlg.replaceChildren(h('form', { class: 'dlg', method: 'dialog', onsubmit: e => { e.preventDefault(); save(); } },
+    h('h2', {}, existing ? t('editCar') : t(it.list === 'wish' ? 'newWish' : 'newCar')),
+    warn, photosEl,
+    fieldEls[0],
+    h('div', { class: 'row' }, fieldEls.slice(1)),
+    links,
+    h('div', {}, h('label', {}, t('fTags')), tagsEl),
+    h('div', {}, h('label', {}, t('fNotes')), notesEl),
+    h('div', { class: 'row' },
+      h('label', {}, h('input', { type: 'checkbox', style: 'width:auto', checked: it.fav, onchange: e => { it.fav = e.target.checked; } }), ' ' + t('favorite')),
+      h('select', { onchange: e => { it.list = e.target.value; check(); } }, h('option', { value: 'garage', selected: it.list === 'garage' }, t('inGarage')), h('option', { value: 'wish', selected: it.list === 'wish' }, t('inWish')))),
+    h('div', { class: 'actions' },
+      h('button', { type: 'submit', class: 'btn' }, t('save')),
+      h('button', { type: 'button', class: 'btn sec', onclick: () => dlg.close() }, t('close')),
+      existing && h('button', { type: 'button', class: 'btn sec', onclick: () => shareCard(collect()) }, t('share')),
+      existing && h('button', { type: 'button', class: 'btn danger', onclick: async () => { if (confirm(t('confirmDelete'))) { await DB.del(it.id); S.items = S.items.filter(x => x.id !== it.id); dlg.close(); render(); toast(t('deleted')); } } }, t('del')))));
+  check();
+  dlg.showModal();
+}
+
+/* ---------- Slike ---------- */
+function shrink(file, max = 900) {
+  return new Promise((res, rej) => {
+    const img = new Image(); const u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => { URL.revokeObjectURL(u); b ? res(b) : rej(new Error('image')); }, 'image/jpeg', 0.82);
+    };
+    img.onerror = () => rej(new Error('image'));
+    img.src = u;
+  });
+}
+function pickFile(accept, cb) {
+  const inp = h('input', { type: 'file', accept, style: 'display:none' });
+  inp.onchange = async () => { const f = inp.files[0]; inp.remove(); if (f) { try { await cb(f); } catch (e) { toast(e.message || 'Error'); } } };
+  document.body.append(inp); inp.click();
+}
+
+/* ---------- Barkod skener ---------- */
+async function openScan(onCode) {
+  const dlg = $('#scanDlg'); let stream = null, stop = false;
+  const cleanup = () => { stop = true; stream && stream.getTracks().forEach(tr => tr.stop()); };
+  const close = () => { cleanup(); dlg.close(); };
+  const manual = h('input', { type: 'text', inputmode: 'numeric', placeholder: t('scanManual') });
+  const useCode = code => { close(); onCode(code); };
+  dlg.replaceChildren(h('div', { class: 'dlg' }, h('h2', {}, t('scanTitle')),
+    h('video', { id: 'vid', playsinline: true, muted: true }),
+    h('p', { class: 'small', id: 'scanMsg' }, t('scanHint')), manual,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => manual.value.trim() && useCode(manual.value.trim()) }, t('scanUse')), h('button', { class: 'btn sec', onclick: close }, t('close')))));
+  dlg.addEventListener('close', cleanup, { once: true });
+  dlg.showModal();
+  if (!('BarcodeDetector' in window)) { $('#scanMsg').textContent = t('scanNo'); $('#vid').remove(); return; }
+  try {
+    const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const v = $('#vid'); v.srcObject = stream; await v.play();
+    const loop = async () => {
+      if (stop) return;
+      try { const r = await det.detect(v); if (r.length) return useCode(r[0].rawValue); } catch (e) { /* ignoriši */ }
+      setTimeout(loop, 250);
+    };
+    loop();
+  } catch (e) { $('#scanMsg').textContent = t('scanCamErr') + e.message; }
+}
+
+/* ---------- Kartica za deljenje ---------- */
+async function shareCard(it) {
+  const W = 1080, c = document.createElement('canvas'); c.width = W; c.height = W;
+  const g = c.getContext('2d');
+  g.fillStyle = '#d32f2f'; g.fillRect(0, 0, W, W); g.fillStyle = '#fff'; g.fillRect(40, 40, W - 80, W - 80);
+  if (it.photos && it.photos[0]) {
+    const img = await createImageBitmap(it.photos[0]);
+    const bw = W - 120, bh = 640, k = Math.max(bw / img.width, bh / img.height);
+    g.save(); g.beginPath(); g.rect(60, 60, bw, bh); g.clip();
+    g.drawImage(img, 60 + (bw - img.width * k) / 2, 60 + (bh - img.height * k) / 2, img.width * k, img.height * k); g.restore();
+  } else { g.fillStyle = '#ddd'; g.fillRect(60, 60, W - 120, 640); g.font = '260px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#999'; g.fillText('🏎️', W / 2, 460); }
+  g.textAlign = 'left'; g.fillStyle = '#111'; g.font = 'bold 60px system-ui,sans-serif'; g.fillText((it.name || '').slice(0, 30), 70, 800);
+  g.font = '40px system-ui,sans-serif'; g.fillStyle = '#555';
+  g.fillText([it.brand, it.series, it.year].filter(Boolean).join(' · ').slice(0, 44), 70, 862);
+  g.fillText([it.color, it.hunt, it.number].filter(Boolean).join(' · ').slice(0, 44), 70, 918);
+  g.font = 'bold 34px system-ui,sans-serif'; g.fillStyle = '#d32f2f'; g.fillText('Zbirka autića', 70, 980);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const file = new File([blob], 'car.png', { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: it.name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  download((it.name || 'car') + '.png', blob);
+}
+
+/* ---------- Učitavanje biblioteka po potrebi ---------- */
+const loadedLibs = {};
+function loadLib(src, globalName) {
+  if (window[globalName]) return Promise.resolve();
+  if (!loadedLibs[src]) loadedLibs[src] = new Promise((res, rej) => { const s = h('script', { src }); s.onload = res; s.onerror = () => rej(new Error('Cannot load ' + src)); document.head.append(s); });
+  return loadedLibs[src];
+}
+
+/* ---------- Izvoz ---------- */
+const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+const dataUrlToBlob = async u => (await fetch(u)).blob();
+function download(name, blob) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); }
+const stamp = () => new Date().toISOString().slice(0, 10);
+
+async function exportJSON() {
+  const out = [];
+  for (const it of S.items) out.push({ ...it, photos: await Promise.all((it.photos || []).map(blobToDataUrl)) });
+  download('zbirka-autica-' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 1, items: out })], { type: 'application/json' }));
+  toast(t('exportDone'));
+}
+const TABLE_COLS = ['list', 'name', 'brand', 'series', 'year', 'code', 'number', 'color', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav'];
+function tableRows() {
+  const head = TABLE_COLS.slice();
+  const rows = S.items.map(i => TABLE_COLS.map(c => c === 'tags' ? (i.tags || []).join('|') : c === 'fav' ? (i.fav ? 1 : 0) : (i[c] == null ? '' : i[c])));
+  return { head, rows };
+}
+async function exportTable(kind) {
+  try {
+    const { head, rows } = tableRows();
+    if (kind === 'csv') {
+      const esc = v => { const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      download('zbirka-autica-' + stamp() + '.csv', new Blob(['\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' }));
+    } else if (kind === 'xlsx') {
+      toast(t('loading')); await loadLib('vendor/xlsx.full.min.js', 'XLSX');
+      const ws = XLSX.utils.aoa_to_sheet([head, ...rows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Zbirka');
+      download('zbirka-autica-' + stamp() + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    } else {
+      toast(t('loading')); await loadLib('vendor/docx.umd.js', 'docx');
+      const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, PageOrientation } = window.docx;
+      const cell = (txt, bold) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: String(txt), bold, size: 16 })] })] });
+      const table = new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [new TableRow({ tableHeader: true, children: head.map(x => cell(x, true)) }), ...rows.map(r => new TableRow({ children: r.map(x => cell(x, false)) }))] });
+      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [new Paragraph({ children: [new TextRun({ text: 'Zbirka autića', bold: true, size: 32 })] }), table] }] });
+      download('zbirka-autica-' + stamp() + '.docx', await Packer.toBlob(doc));
+    }
+    toast(t('exportDone'));
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- Uvoz: CSV, Excel, Word, JSON (kolone se same prepoznaju) ---------- */
+const HEADER_MAP = {};
+for (const [f, list] of Object.entries(FIELD_ALIASES)) list.forEach(a => { HEADER_MAP[norm(a)] = f; });
+for (const dict of Object.values(I18N)) for (const [f, labelKey] of FIELDS.map(x => [x[0], x[1]])) if (dict[labelKey]) HEADER_MAP[norm(dict[labelKey])] = f;
+Object.assign(HEADER_MAP, { list: 'list', fav: 'fav', favorite: 'fav', valuedate: 'valueDate', 'value date': 'valueDate', 'collector number': 'number', col: 'number', 'toy code': 'code', 'purchase price': 'price', 'est value': 'value', 'estimated value': 'value', storage: 'loc', comment: 'notes', casting: 'name', description: 'name', title: 'name', collection: 'series', manufacturer: 'brand', pcs: 'qty', amount: 'qty', ks: 'qty' });
+
+function mapHeader(hd) {
+  const n = norm(hd);
+  if (!n) return null;
+  if (HEADER_MAP[n]) return HEADER_MAP[n];
+  for (const [k, f] of Object.entries(HEADER_MAP)) if (k.length > 3 && (n.startsWith(k + ' ') || n.endsWith(' ' + k))) return f;
+  return null;
+}
+function rowToItem(head, row, offset) {
+  const o = {}; const extra = [];
+  head.forEach((hd, i) => {
+    const v = String(row[i] == null ? '' : row[i]).trim(); if (!v) return;
+    const f = mapHeader(hd);
+    if (f && !o[f]) o[f] = v; else extra.push(hd + ': ' + v);
+  });
+  if (!o.name) return null;
+  const hv = norm(o.hunt || '');
+  const fin = norm(o.finish || '');
+  const year = parseInt((String(o.year || '').match(/\d{4}/) || [])[0], 10);
+  const brand = o.brand ? (BRANDS.find(b => norm(b) === norm(o.brand)) || o.brand) : 'Other';
+  return {
+    id: uid(), added: Date.now() + offset, photos: [], name: o.name, brand, series: o.series || '', year: isNaN(year) ? null : year,
+    code: o.code || '', number: o.number || '', color: o.color || '', scale: o.scale || '1:64',
+    finish: /^(bez|loose|sfus|ohne|sans|sin|without|los)/.test(fin) ? 'loose' : /card|pack|blister|box|pakov|karta|boite|scatola|packung|obal/.test(fin) ? 'carded' : 'loose',
+    hunt: /^sth|super/.test(hv) ? 'STH' : /^th|treasure/.test(hv) ? 'TH' : /chase/.test(hv) ? 'Chase' : '',
+    qty: parseInt(o.qty, 10) || 1, barcode: (o.barcode || '').replace(/\s+/g, ''), price: o.price ? num(o.price) : null, date: o.date || '',
+    value: o.value ? num(o.value) : null, valueDate: o.valueDate || '', loc: o.loc || '',
+    tags: (o.tags || '').split(/[|,;]/).map(s => s.trim()).filter(Boolean),
+    notes: [o.notes, ...extra].filter(Boolean).join(' · '),
+    fav: /^(1|true|yes|da|ja|oui|si|sì|x|❤)/i.test(o.fav || ''), list: /wish|zelj|želj|wunsch|souhait|deseo|desider|prani/i.test(o.list || '') ? 'wish' : 'garage',
+  };
+}
+function parseCSV(text) {
+  text = text.replace(/^\ufeff/, '');
+  const first = text.split(/\r?\n/)[0] || '';
+  const count = c => (first.split(c).length - 1);
+  const delim = count('\t') > Math.max(count(';'), count(',')) ? '\t' : count(';') > count(',') ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
+    else cur += ch;
+  }
+  row.push(cur); if (row.some(x => x !== '')) rows.push(row);
+  return rows;
+}
+async function readRows(file) {
+  const name = file.name.toLowerCase();
+  if (/\.(xlsx|xls)$/.test(name)) {
+    await loadLib('vendor/xlsx.full.min.js', 'XLSX');
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+  }
+  if (name.endsWith('.docx')) {
+    await loadLib('vendor/mammoth.browser.min.js', 'mammoth');
+    const html = (await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() })).value;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const tbl = doc.querySelector('table');
+    if (tbl) return [...tbl.querySelectorAll('tr')].map(tr => [...tr.children].map(td => td.textContent.trim()));
+    return [['name'], ...[...doc.querySelectorAll('p,li')].map(p => [p.textContent.trim()]).filter(r => r[0])];
+  }
+  return parseCSV(await file.text());
+}
+async function importAny(file) {
+  try {
+    if (/\.json$/i.test(file.name)) {
+      const data = JSON.parse(await file.text());
+      if (!data.items) throw new Error('JSON?');
+      const list = [];
+      for (const it of data.items) { it.photos = await Promise.all((it.photos || []).map(dataUrlToBlob)); list.push(it); }
+      await DB.putMany(list); S.items = await DB.all(); render(); toast(t('importDone', { n: list.length }));
+      return;
+    }
+    toast(t('loading'));
+    const rows = (await readRows(file)).filter(r => r.some(x => String(x).trim() !== ''));
+    if (!rows.length) return toast(t('importEmpty'));
+    const head = rows[0].map(x => String(x).trim());
+    const hasHeader = head.some(mapHeader);
+    const body = hasHeader ? rows.slice(1) : rows;
+    const hd = hasHeader ? head : ['name', 'brand', 'year', 'color', 'series'].concat(head.slice(5).map((_, i) => 'col' + (i + 6)));
+    const items = body.map((r, i) => rowToItem(hd, r, i)).filter(Boolean);
+    if (!items.length) return toast(t('importEmpty'));
+    const pool = S.items.slice(); let dups = 0;
+    for (const i of items) { if (i.list === 'garage' && findDuplicates(i, pool).length) dups++; pool.push(i); }
+    await DB.putMany(items); S.items = await DB.all(); render();
+    toast(t('importDone', { n: items.length }) + (dups ? t('importDup', { d: dups }) : ''));
+  } catch (e) { toast(t('importErr') + e.message); }
+}
+
+/* ---------- Pokretanje ---------- */
+(async function init() {
+  await DB.open();
+  S.items = await DB.all();
+  $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
+  $('#fab').addEventListener('click', () => openForm(null));
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  render();
+})();
