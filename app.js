@@ -483,9 +483,11 @@ function renderMore(view) {
     h('div', { class: 'actions' },
       h('button', { class: 'btn sec', onclick: () => exportTable('csv') }, 'CSV'), h('button', { class: 'btn sec', onclick: () => exportTable('xlsx') }, 'Excel'), h('button', { class: 'btn sec', onclick: () => exportTable('docx') }, 'Word'))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('importTitle')), h('p', { class: 'small' }, t('importHint')),
-    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => pickFile('.csv,.tsv,.txt,.xlsx,.xls,.docx,.json,text/csv,application/json', importAny) }, t('importFile')))));
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => pickFile('.csv,.tsv,.txt,.xlsx,.xls,.docx,.json,text/csv,application/json', importAny) }, t('importFile'))),
+    h('p', { class: 'small', style: 'margin-top:10px' }, t('tplTitle') + ':'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn sec', onclick: () => downloadTemplate('csv') }, 'CSV'), h('button', { class: 'btn sec', onclick: () => downloadTemplate('xlsx') }, 'Excel'), h('button', { class: 'btn sec', onclick: () => downloadTemplate('docx') }, 'Word'))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('danger')),
-    h('button', { class: 'btn danger', onclick: async () => { if (confirm(t('wipeC1')) && confirm(t('wipeC2'))) { await DB.clear(); S.items = []; render(); toast(t('deleted')); } } }, t('wipe'))));
+    h('button', { class: 'btn danger', onclick: wipeAll }, t('wipe'))));
   view.append(h('p', { class: 'small' }, t('footer')));
 }
 
@@ -742,6 +744,53 @@ async function exportTable(kind) {
   } catch (e) { toast(e.message); }
 }
 
+/* ---------- Prazan šablon za uvoz (CSV, Excel, Word) ---------- */
+const TEMPLATE_COLS = ['name', 'brand', 'series', 'year', 'code', 'number', 'color', 'deco', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav', 'list', 'wikiUrl'];
+function templateHelp() {
+  const lab = Object.fromEntries(FIELDS.map(([k, l]) => [k, t(l)]));
+  Object.assign(lab, { tags: t('fTags'), notes: t('fNotes'), fav: t('favorite'), list: t('inGarage') + ' / ' + t('inWish'), wikiUrl: 'Wiki URL' });
+  const ex = { name: 'Twin Mill', brand: 'Hot Wheels, Matchbox, Majorette…', series: 'HW Exotics', year: '2019', code: '6258', number: '45/250', color: 'Spectraflame Red', deco: 'Flames', scale: '1:64',
+    finish: 'loose | carded', hunt: 'TH | STH | Chase', qty: '1', barcode: '194735012345', price: '150', date: '2026-12-24', value: '400', valueDate: '2026-12-24', loc: 'Shelf 2',
+    tags: 'gift|rare', fav: '1 | 0', list: 'garage | wish', wikiUrl: 'https://hotwheels.fandom.com/wiki/Twin_Mill' };
+  return [[t('tplColumn'), t('tplMeaning'), t('tplExample')], ...TEMPLATE_COLS.map(c => [c, lab[c] || c, ex[c] || ''])];
+}
+async function downloadTemplate(kind) {
+  try {
+    if (kind === 'csv') download('template-zbirka.csv', new Blob(['\ufeff' + TEMPLATE_COLS.join(',') + '\n'], { type: 'text/csv' }));
+    else if (kind === 'xlsx') {
+      toast(t('loading')); await loadLib('vendor/xlsx.full.min.js', 'XLSX');
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([TEMPLATE_COLS]), 'Template');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(templateHelp()), 'Help');
+      download('template-zbirka.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    } else {
+      toast(t('loading')); await loadLib('vendor/docx.umd.js', 'docx');
+      const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, PageOrientation } = window.docx;
+      const cell = (txt, bold) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: String(txt), bold, size: 16 })] })] });
+      const tbl = rows => new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: rows.map((r, i) => new TableRow({ tableHeader: i === 0, children: r.map(x => cell(x, i === 0)) })) });
+      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [
+        new Paragraph({ children: [new TextRun({ text: t('tplWordHint'), size: 20 })] }), tbl([TEMPLATE_COLS]),
+        new Paragraph({ children: [new TextRun({ text: ' ', size: 20 })] }), tbl(templateHelp())] }] });
+      download('template-zbirka.docx', await Packer.toBlob(doc));
+    }
+    toast(t('exportDone'));
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- Brisanje svih podataka: tri koraka ---------- */
+async function wipeAll() {
+  const n = S.items.length;
+  if (!n) return toast(t('noData'));
+  const a = await askChoice(t('wipeQ1Title'), t('wipeQ1', { n }), [['next', t('wipeContinue'), 'danger'], ['cancel', t('cancel'), 'sec']]);
+  if (a !== 'next') return;
+  const b = await askChoice(t('wipeQ2Title'), t('wipeQ2'), [['backup', t('wipeBackup')], ['next', t('wipeContinue'), 'danger'], ['cancel', t('cancel'), 'sec']]);
+  if (!b || b === 'cancel') return;
+  if (b === 'backup') await exportJSON();
+  const c = await askChoice(t('wipeQ3Title'), t('wipeQ3', { n }), [['no', t('wipeNo')], ['yes', t('wipeYes'), 'danger']]);
+  if (c !== 'yes') return;
+  await DB.clear(); S.items = []; render(); toast(t('wipeDone'));
+}
+
 /* ---------- Uvoz: CSV, Excel, Word, JSON (kolone se same prepoznaju) ---------- */
 const HEADER_MAP = {};
 for (const [f, list] of Object.entries(FIELD_ALIASES)) list.forEach(a => { HEADER_MAP[norm(a)] = f; });
@@ -816,7 +865,7 @@ async function readRows(file) {
 function askChoice(title, text, buttons) {
   return new Promise(res => {
     const dlg = $('#askDlg');
-    dlg.addEventListener('close', () => res(null), { once: true });
+    dlg.addEventListener('cancel', () => res(null), { once: true }); // Esc = odustani (ne 'close', da ulančani prozori ne smetaju jedan drugom)
     dlg.replaceChildren(h('div', { class: 'dlg' }, h('h2', {}, title), h('p', {}, text),
       h('div', { class: 'actions', style: 'flex-direction:column;position:static' }, buttons.map(([k, label, cls]) => h('button', { type: 'button', class: 'btn ' + (cls || ''), onclick: () => { res(k); dlg.close(); } }, label)))));
     dlg.showModal();
