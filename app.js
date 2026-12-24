@@ -505,6 +505,8 @@ function renderStats(view) {
   if (top.length) view.append(h('div', { class: 'panel' }, h('h2', {}, t('topValue')), top.map(i => h('div', { class: 'found' }, h('b', {}, i.name), h('span', { class: 'small' }, i.brand || ''), h('span', { style: 'margin-left:auto' }, money(i.value))))));
 }
 
+/* Dobrovoljna podrška: nalepi link (Ko-fi, Buy Me a Coffee, PayPal.me...) u url. Dok je prazan, odeljak se ne prikazuje. */
+const TIP = { url: '' };
 function renderMore(view) {
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('language')),
     h('select', { onchange: e => { S.lang = e.target.value; localStorage.lang = S.lang; render(); } }, Object.entries(LANG_NAMES).map(([c, n]) => h('option', { value: c, selected: c === S.lang }, n)))));
@@ -523,6 +525,9 @@ function renderMore(view) {
     h('div', { class: 'actions' }, h('button', { class: 'btn sec', onclick: () => downloadTemplate('csv') }, 'CSV'), h('button', { class: 'btn sec', onclick: () => downloadTemplate('xlsx') }, 'Excel'), h('button', { class: 'btn sec', onclick: () => downloadTemplate('docx') }, 'Word'))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('danger')),
     h('button', { class: 'btn danger', onclick: wipeAll }, t('wipe'))));
+  if (TIP.url) view.append(h('div', { class: 'tip' },
+    h('div', { class: 'tipflame' }, '🔥🏎️🔥'), h('h2', {}, t('tipTitle')), h('p', {}, t('tipText')),
+    h('a', { class: 'btn tipbtn', href: TIP.url, target: '_blank', rel: 'noopener' }, '☕ ' + t('tipBtn')), h('p', { class: 'small' }, t('tipNote'))));
   view.append(h('p', { class: 'small' }, t('footer')));
 }
 
