@@ -35,6 +35,19 @@ const S = {
   items: [], tab: 'garage', q: '', brand: '', onlyHunt: false, onlyFav: false, onlyDup: false, sort: 'new',
   layout: localStorage.layout || 'grid', currency: localStorage.currency || 'RSD', lang: detectLang(),
 };
+/* ---------- Kolekcije (moja, bratova...) ---------- */
+const DEFAULT_COL = 'main', DEFAULT_COL_NAME = 'My Diecast Model Collection';
+function loadCols() {
+  try { const c = JSON.parse(localStorage.cols || '[]'); if (Array.isArray(c) && c.length) return c; } catch (e) { /* podrazumevana */ }
+  return [{ id: DEFAULT_COL, name: DEFAULT_COL_NAME }];
+}
+S.cols = loadCols();
+S.col = S.cols.some(c => c.id === localStorage.col) ? localStorage.col : S.cols[0].id;
+const saveCols = () => { localStorage.cols = JSON.stringify(S.cols); localStorage.col = S.col; };
+const colOf = i => i.col || DEFAULT_COL;                       // stari zapisi bez polja col pripadaju glavnoj kolekciji
+const colName = id => (S.cols.find(c => c.id === id) || {}).name || '';
+const inCol = id => S.items.filter(i => colOf(i) === id);
+const mine = () => inCol(S.col);
 function t(key, vars) {
   let s = (I18N[S.lang] && I18N[S.lang][key]) || I18N.en[key] || key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace('{' + k + '}', v);
@@ -65,6 +78,12 @@ const DB = {
   put(it) { return DB.run('readwrite', s => s.put(it)); },
   del(id) { return DB.run('readwrite', s => s.delete(id)); },
   clear() { return DB.run('readwrite', s => s.clear()); },
+  delMany(ids) {
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction('items', 'readwrite'); const st = tx.objectStore('items');
+      ids.forEach(id => st.delete(id)); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    });
+  },
   putMany(list) {
     return new Promise((res, rej) => {
       const tx = DB.db.transaction('items', 'readwrite'); const st = tx.objectStore('items');
@@ -130,7 +149,7 @@ function matches(it, q) {
   }
   return true;
 }
-function findDuplicates(item, pool = S.items) {
+function findDuplicates(item, pool = S.items.filter(x => colOf(x) === colOf(item))) {
   return pool.filter(o => o.id !== item.id && o.list === 'garage' && (
     (item.barcode && o.barcode && item.barcode === o.barcode) ||
     (item.code && o.code && norm(item.code) === norm(o.code)) ||
@@ -352,9 +371,9 @@ async function versionToItem(base, v, k) {
   let icon = base.icon || null; try { icon = (await versionIcon(v)) || icon; } catch (e) { /* ostaje bez slike */ }
   return { id: uid(), added: Date.now() + k, photos: [], icon, iconFrom: 'version', name: wikiNameFromUrl(base.wikiUrl) || base.name, brand: base.brand, series: v.series, year: parseInt(v.year, 10) || null,
     code: v.code, number: v.number, color: v.color, deco: v.deco, scale: base.scale || '1:64', finish: 'loose', hunt: '', qty: 1, barcode: '', price: null, date: '', value: null, valueDate: '', loc: '',
-    tags: [], notes: [v.wheels && 'Wheels: ' + v.wheels, v.base && 'Base: ' + v.base, v.country, v.notes].filter(Boolean).join(' · '), fav: false, list: base.list || 'garage', wikiUrl: base.wikiUrl };
+    tags: [], notes: [v.wheels && 'Wheels: ' + v.wheels, v.base && 'Base: ' + v.base, v.country, v.notes].filter(Boolean).join(' · '), fav: false, list: base.list || 'garage', col: base.col || S.col, wikiUrl: base.wikiUrl };
 }
-const ownsVersion = (base, v) => S.items.some(o => o.list === 'garage' && norm(o.name) === norm(base.name) && o.brand === base.brand && String(o.year || '') === String(parseInt(v.year, 10) || '') && norm(o.color) === norm(v.color) && norm(o.series) === norm(v.series) && norm(o.deco) === norm(v.deco));
+const ownsVersion = (base, v) => mine().some(o => o.list === 'garage' && norm(o.name) === norm(base.name) && o.brand === base.brand && String(o.year || '') === String(parseInt(v.year, 10) || '') && norm(o.color) === norm(v.color) && norm(o.series) === norm(v.series) && norm(o.deco) === norm(v.deco));
 
 async function openVersions(base, cb) {
   const dlg = $('#wikiDlg');
@@ -403,9 +422,127 @@ function priceUrl(it) {
   return `https://www.ebay.com/sch/i.html?_nkw=${q}&LH_Sold=1&LH_Complete=1`;
 }
 
+/* eBay pretraga za kupovinu (aktivne ponude) - upisuje marku, ime, godinu i boju modela sa liste želja */
+function ebayBuyUrl(it) {
+  const q = encodeURIComponent([it.brand, it.name, it.year, it.color].filter(Boolean).join(' '));
+  return `https://www.ebay.com/sch/i.html?_nkw=${q}&_sop=15`;
+}
+
+/* ---------- Prodaja na eBay-u: aplikacija priprema oglas (naslov + opis sa svim podacima), ostalo korisnik popuni na eBay-u ---------- */
+function sellTitle(it) {
+  const must = [it.brand, it.name, it.year, it.color].filter(Boolean);
+  const nice = [it.series, it.number && '#' + it.number, it.scale, 'Diecast'].filter(Boolean);
+  let title = must.join(' ');
+  for (const p of nice) if ((title + ' ' + p).length <= 80) title += ' ' + p;
+  return title.slice(0, 80);
+}
+function sellDescription(it, withNotes) {
+  const hunts = { TH: 'Treasure Hunt', STH: 'Super Treasure Hunt', Chase: 'Chase' };
+  const rows = [['Brand', it.brand], ['Model', it.name], ['Year', it.year], ['Series', it.series], ['Collector number', it.number], ['Toy code', it.code], ['Color', it.color],
+    ['Deco / graphics', it.deco], ['Scale', it.scale], ['Special edition', hunts[it.hunt] || it.hunt], ['Barcode (UPC)', it.barcode], ['Quantity', it.qty > 1 ? it.qty : ''], ['Notes', withNotes ? it.notes : '']];
+  return [sellTitle(it), '', ...rows.filter(r => r[1] !== '' && r[1] != null).map(([k, v]) => `${k}: ${v}`)].join('\n');
+}
+const copyText = async txt => { try { await navigator.clipboard.writeText(txt); return true; } catch (e) { return false; } };
+function openSell(it) {
+  const dlg = $('#wikiDlg');
+  const title = h('input', { type: 'text', maxlength: 80, value: sellTitle(it) });
+  const count = h('span', { class: 'small' });
+  const upd = () => { count.textContent = title.value.length + '/80'; }; title.addEventListener('input', upd); upd();
+  const notes = h('input', { type: 'checkbox', style: 'width:auto', onchange: () => { desc.value = sellDescription(it, notes.checked); } });
+  const desc = h('textarea', { rows: 11 }, sellDescription(it, false));
+  const price = it.value != null ? it.value : it.price;
+  const done = async (txt, what) => toast((await copyText(txt)) ? t('sellCopied', { w: what }) : t('sellCopyFail'));
+  dlg.replaceChildren(h('div', { class: 'dlg' }, h('h2', {}, '💰 ' + t('sellTitle')), h('p', { class: 'small' }, t('sellHow')),
+    h('label', {}, t('sellListingTitle'), ' ', count), title,
+    h('label', {}, t('sellDesc')), desc,
+    h('label', { class: 'small', style: 'display:flex;gap:6px;align-items:center' }, notes, t('sellNotes')),
+    price != null && h('p', { class: 'small' }, t('sellPrice', { p: money(price) })),
+    h('div', { class: 'warn' }, t('sellStill')),
+    h('div', { class: 'actions', style: 'position:static;flex-wrap:wrap' },
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => done(title.value, t('sellListingTitle')) }, '📋 ' + t('sellCopyTitle')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => done(desc.value, t('sellDesc')) }, '📋 ' + t('sellCopyDesc')),
+      h('a', { class: 'btn sec small', href: priceUrl(it), target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '💲 ' + t('priceLink'))),
+    h('div', { class: 'actions', style: 'position:static' },
+      h('button', { type: 'button', class: 'btn', onclick: async () => { await done(title.value, t('sellListingTitle')); window.open('https://www.ebay.com/sl/prelist/suggest', '_blank', 'noopener'); } }, '🚀 ' + t('sellOpen')),
+      h('button', { type: 'button', class: 'btn sec', onclick: () => dlg.close() }, t('close')))));
+  dlg.showModal();
+}
+
+/* ---------- Kolekcije: biranje, dodavanje, brisanje, poređenje ---------- */
+function addCollection(name) {
+  name = String(name || '').trim(); if (!name) return null;
+  const c = { id: 'c' + uid(), name }; S.cols.push(c); S.col = c.id; saveCols();
+  S.q = ''; S.brand = ''; S.onlyDup = false; return c;
+}
+function colBar() {
+  const sel = h('select', { 'aria-label': t('colSwitch'), onchange: e => { S.col = e.target.value; saveCols(); S.q = ''; S.brand = ''; S.onlyDup = false; render(); } },
+    S.cols.map(c => h('option', { value: c.id, selected: c.id === S.col }, c.name + ' (' + inCol(c.id).filter(i => i.list === 'garage').length + ')')));
+  return h('div', { class: 'colbar' }, h('span', { 'aria-hidden': 'true' }, '📚'), sel,
+    h('button', { type: 'button', class: 'chip', onclick: () => { if (addCollection(prompt(t('colNamePrompt')))) { render(); toast(t('colAdded')); } } }, '＋ ' + t('colNew')));
+}
+async function renameCollection(id) {
+  const c = S.cols.find(x => x.id === id); const name = (prompt(t('colNamePrompt'), c.name) || '').trim();
+  if (name) { c.name = name; saveCols(); render(); }
+}
+async function deleteCollection(id) {
+  if (S.cols.length < 2) return toast(t('colLast'));
+  const ids = inCol(id).map(i => i.id), name = colName(id);
+  const a = await askChoice(t('colDelTitle'), t('colDelQ', { c: name, n: ids.length }), [['backup', t('wipeBackup')], ['next', t('wipeContinue'), 'danger'], ['cancel', t('cancel'), 'sec']]);
+  if (!a || a === 'cancel') return;
+  if (a === 'backup') await exportJSON();
+  const b = await askChoice(t('wipeQ3Title'), t('colDelFinal', { c: name, n: ids.length }), [['no', t('wipeNo')], ['yes', t('colDelYes'), 'danger']]);
+  if (b !== 'yes') return;
+  await DB.delMany(ids); S.items = S.items.filter(i => colOf(i) !== id);
+  S.cols = S.cols.filter(c => c.id !== id); if (S.col === id) S.col = S.cols[0].id; saveCols(); render(); toast(t('deleted'));
+}
+async function addToWishlist(items, target) {
+  const out = items.map((i, k) => ({ ...i, id: uid(), added: Date.now() + k, list: 'wish', col: target, photos: [], qty: 1, price: null, date: '', value: null, valueDate: '', loc: '', fav: false }));
+  if (!out.length) return 0;
+  await DB.putMany(out); S.items.push(...out); return out.length;
+}
+function renderCompare(view) {
+  if (S.cols.length < 2) {
+    view.append(h('div', { class: 'panel' }, h('h2', {}, t('cmpTitle')), h('p', {}, t('cmpNeedTwo')),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => { if (addCollection(prompt(t('colNamePrompt')))) { S.tab = 'more'; render(); toast(t('colAdded')); } } }, '＋ ' + t('colNew')))));
+    return;
+  }
+  if (!S.cols.some(c => c.id === S.cmpA)) S.cmpA = S.col;
+  if (!S.cols.some(c => c.id === S.cmpB) || S.cmpB === S.cmpA) S.cmpB = (S.cols.find(c => c.id !== S.cmpA) || {}).id;
+  const pick = (cur, key) => h('select', { onchange: e => { S[key] = e.target.value; render(); } }, S.cols.map(c => h('option', { value: c.id, selected: c.id === cur }, c.name)));
+  const A = S.cmpA, B = S.cmpB, nA = colName(A), nB = colName(B);
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('cmpTitle')), h('p', { class: 'small' }, t('cmpHint')),
+    h('div', { class: 'cmprow' }, h('label', {}, t('cmpMine')), pick(A, 'cmpA')), h('div', { class: 'cmprow' }, h('label', {}, t('cmpTheirs')), pick(B, 'cmpB')),
+    h('div', { class: 'filters' }, [['version', 'cmpByVersion'], ['model', 'cmpByModel']].map(([m, k]) => h('button', { class: 'chip' + ((S.cmpMode || 'version') === m ? ' on' : ''), onclick: () => { S.cmpMode = m; render(); } }, t(k))))));
+  const key = (S.cmpMode || 'version') === 'model' ? i => [i.brand, norm(i.name)].join('|') : i => [i.brand, norm(i.name), i.year || '', norm(i.color)].join('|');
+  const uniq = arr => { const m = new Map(); for (const i of arr) if (!m.has(key(i))) m.set(key(i), i); return [...m.values()]; };
+  const own = id => uniq(inCol(id).filter(i => i.list === 'garage'));
+  const a = own(A), b = own(B), ka = new Set(a.map(key)), kb = new Set(b.map(key));
+  const both = a.filter(i => kb.has(key(i))), onlyA = a.filter(i => !kb.has(key(i))), onlyB = b.filter(i => !ka.has(key(i)));
+  const wished = id => new Set(inCol(id).filter(i => i.list === 'wish').map(key));
+  view.append(h('div', { class: 'kpis' }, kpi(a.length, nA), kpi(b.length, nB), kpi(both.length, t('cmpBoth')), kpi(onlyB.length, t('cmpMissing')), kpi(onlyA.length, t('cmpExtra'))));
+  const section = (title, list, target, targetName) => {
+    const w = target ? wished(target) : new Set(); const todo = list.filter(i => !w.has(key(i)));
+    const p = h('div', { class: 'panel' }, h('h2', {}, `${title} (${list.length})`));
+    if (target && todo.length) p.append(h('div', { class: 'actions', style: 'position:static;margin-bottom:8px' }, h('button', { class: 'btn small', onclick: async () => { const n = await addToWishlist(todo, target); render(); toast(t('cmpAdded', { n, c: targetName })); } }, '⭐ ' + t('cmpAddAll', { n: todo.length, c: targetName }))));
+    if (!list.length) p.append(h('div', { class: 'small' }, t('cmpNone')));
+    for (const i of list.slice().sort((x, y) => norm(x.name).localeCompare(norm(y.name)))) {
+      const done = target && w.has(key(i));
+      p.append(h('div', { class: 'found' },
+        h('div', { class: 'wthumb' }, i.icon ? h('img', { src: iconUrl(i), alt: '' }) : '🏎️'),
+        h('div', { style: 'flex:1;min-width:0;font-size:.88rem' }, h('b', {}, i.name || '—'), h('div', { class: 'small' }, [i.brand, i.year, i.color, i.series].filter(Boolean).join(' · '))),
+        target && (done ? h('span', { class: 'small' }, '✓ ' + t('cmpOnWish'))
+          : h('button', { class: 'btn sec small', onclick: async () => { await addToWishlist([i], target); render(); toast(t('cmpAdded', { n: 1, c: targetName })); } }, '⭐'))));
+    }
+    view.append(p);
+  };
+  section(t('cmpOnlyB', { b: nB, a: nA }), onlyB, A, nA);
+  section(t('cmpOnlyA', { a: nA, b: nB }), onlyA, B, nB);
+  section(t('cmpInBoth'), both, null, '');
+}
+
 /* ---------- Prikaz ---------- */
 function renderTabs() {
-  const tabs = [['garage', '🚗'], ['wish', '⭐'], ['stats', '📊'], ['more', '⚙️']];
+  const tabs = [['garage', '🚗'], ['wish', '⭐'], ['compare', '⚖️'], ['stats', '📊'], ['more', '⚙️']];
   $('#tabs').replaceChildren(...tabs.map(([id, ic]) => h('button', { 'data-tab': id, class: S.tab === id ? 'on' : '' }, h('span', {}, ic), t(id))));
   $('#fab').setAttribute('aria-label', t('addCar'));
 }
@@ -414,21 +551,23 @@ function setTab(tab) { S.tab = tab; render(); }
 function render() {
   document.documentElement.lang = S.lang;
   renderTabs();
-  $('#fab').classList.toggle('hide', S.tab === 'stats' || S.tab === 'more');
+  $('#fab').classList.toggle('hide', S.tab === 'stats' || S.tab === 'more' || S.tab === 'compare');
   const view = $('#view'); view.replaceChildren();
   const ta = $('#topActions'); ta.replaceChildren();
-  $('#title').textContent = t(S.tab);
+  $('#title').textContent = S.tab === 'garage' ? colName(S.col) : t(S.tab);
   if (S.tab === 'garage' || S.tab === 'wish') {
     ta.append(h('button', { 'aria-label': t('scanBtn'), title: t('scanBtn'), onclick: () => openScan(code => { S.q = code; render(); }) }, '📷'),
       h('button', { 'aria-label': t('viewBtn'), title: t('viewBtn'), onclick: () => { S.layout = S.layout === 'grid' ? 'list' : 'grid'; localStorage.layout = S.layout; render(); } }, S.layout === 'grid' ? '☰' : '▦'));
     renderList(view);
   } else if (S.tab === 'stats') renderStats(view);
+  else if (S.tab === 'compare') renderCompare(view);
   else renderMore(view);
 }
 
 function renderList(view) {
   const list = S.tab;
-  const base = S.items.filter(i => i.list === list);
+  const base = mine().filter(i => i.list === list);
+  view.append(colBar());
   const brandsUsed = [...new Set(base.map(i => i.brand).filter(Boolean))].sort();
 
   const search = h('input', { type: 'search', placeholder: t(list === 'garage' ? 'searchGarage' : 'searchWish'), title: t('searchHint'), value: S.q,
@@ -446,7 +585,9 @@ function renderList(view) {
         : h('div', { class: 'dupline ok' }, t('noDup')),
       h('div', { class: 'sumline' }, t('totalLine', { p: pieces, m: base.length }))));
   }
-  view.append(h('div', { class: 'search' }, search), h('div', { class: 'small', style: 'margin:-4px 0 8px' }, t('searchHint')));
+  view.append(h('div', { class: 'search' }, search,
+    list === 'wish' && h('button', { type: 'button', class: 'btn small ebaybtn', title: t('ebayHint'), onclick: () => { if (!S.q.trim()) { toast(t('ebayEmpty')); return; } window.open(ebayBuyUrl({ name: S.q }), '_blank', 'noopener'); } }, '🛒 eBay')),
+    h('div', { class: 'small', style: 'margin:-4px 0 8px' }, t('searchHint')));
 
   view.append(h('div', { class: 'filters' },
     h('select', { onchange: e => { S.brand = e.target.value; render(); } }, h('option', { value: '' }, t('allBrands')), brandsUsed.map(b => h('option', { value: b, selected: b === S.brand }, b))),
@@ -475,7 +616,9 @@ function renderList(view) {
         h('div', { class: 'nm' }, it.name || '—'),
         h('div', { class: 'sub' }, [it.brand, it.series, it.year].filter(Boolean).join(' · ')),
         h('div', { class: 'sub' }, it.value != null ? money(it.value) : ''),
-        h('a', { class: 'wikilink', href: wikiUrl(it), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, '🔗 Wiki')),
+        h('a', { class: 'wikilink', href: wikiUrl(it), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, '🔗 Wiki'),
+        list === 'wish' && h('a', { class: 'wikilink', style: 'margin-left:8px', href: ebayBuyUrl(it), target: '_blank', rel: 'noopener', title: t('ebayHint'), onclick: e => e.stopPropagation() }, '🛒 eBay'),
+        list === 'garage' && h('a', { class: 'wikilink', style: 'margin-left:8px;cursor:pointer', role: 'button', title: t('sellTitle'), onclick: e => { e.stopPropagation(); openSell(it); } }, '💰 ' + t('sellBtn'))),
       it.fav && h('span', { class: 'fav' }, '❤️')));
   }
   view.append(grid);
@@ -483,13 +626,14 @@ function renderList(view) {
 
 const kpi = (b, s) => h('div', { class: 'kpi' }, h('b', {}, b), h('span', {}, s));
 function renderStats(view) {
-  const g = S.items.filter(i => i.list === 'garage');
+  view.append(colBar());
+  const g = mine().filter(i => i.list === 'garage');
   const pieces = g.reduce((s, i) => s + (i.qty || 1), 0);
   const spent = g.reduce((s, i) => s + (i.price || 0) * (i.qty || 1), 0);
   const worth = g.reduce((s, i) => s + (i.value != null ? i.value : (i.price || 0)) * (i.qty || 1), 0);
   view.append(h('div', { class: 'kpis' },
     kpi(pieces, t('kPieces', { m: g.length })), kpi(money(spent), t('kSpent')), kpi(money(worth), t('kWorth')), kpi(g.filter(i => i.hunt).length, t('kHunts')),
-    kpi(S.items.filter(i => i.list === 'wish').length, t('kWish')), kpi(g.filter(i => i.fav).length, t('kFavs'))));
+    kpi(mine().filter(i => i.list === 'wish').length, t('kWish')), kpi(g.filter(i => i.fav).length, t('kFavs'))));
   const group = (titleKey, keyFn) => {
     const m = new Map();
     for (const i of g) { const k = keyFn(i) || '—'; m.set(k, (m.get(k) || 0) + (i.qty || 1)); }
@@ -508,6 +652,17 @@ function renderStats(view) {
 /* Dobrovoljna podrška: nalepi link (Ko-fi, Buy Me a Coffee, PayPal.me...) u url. Dok je prazan, odeljak se ne prikazuje. */
 const TIP = { url: '' };
 function renderMore(view) {
+  const colPanel = h('div', { class: 'panel' }, h('h2', {}, t('colManage')), h('p', { class: 'small' }, t('colHint')));
+  for (const c of S.cols) {
+    const mine_ = inCol(c.id), g = mine_.filter(i => i.list === 'garage');
+    colPanel.append(h('div', { class: 'found' + (c.id === S.col ? ' activecol' : '') },
+      h('div', { style: 'flex:1;min-width:0' }, h('b', {}, c.name), h('div', { class: 'small' }, t('colCount', { m: g.length, p: g.reduce((s, i) => s + (i.qty || 1), 0), w: mine_.length - g.length }))),
+      c.id !== S.col && h('button', { class: 'btn sec small', onclick: () => { S.col = c.id; saveCols(); S.tab = 'garage'; render(); } }, t('colOpen')),
+      h('button', { class: 'btn sec small', 'aria-label': t('colRename'), title: t('colRename'), onclick: () => renameCollection(c.id) }, '✏️'),
+      S.cols.length > 1 && h('button', { class: 'btn sec small', 'aria-label': t('del'), title: t('del'), onclick: () => deleteCollection(c.id) }, '🗑')));
+  }
+  colPanel.append(h('div', { class: 'actions', style: 'position:static;margin-top:8px' }, h('button', { class: 'btn', onclick: () => { if (addCollection(prompt(t('colNamePrompt')))) { render(); toast(t('colAdded')); } } }, '＋ ' + t('colNew'))));
+  view.append(colPanel);
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('language')),
     h('select', { onchange: e => { S.lang = e.target.value; localStorage.lang = S.lang; render(); } }, Object.entries(LANG_NAMES).map(([c, n]) => h('option', { value: c, selected: c === S.lang }, n)))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('currency')),
@@ -543,7 +698,7 @@ function openForm(existing, preset = {}) {
   const dlg = $('#formDlg');
   const it = existing
     ? { ...existing, photos: [...(existing.photos || [])], tags: [...(existing.tags || [])] }
-    : { id: uid(), list: S.tab === 'wish' ? 'wish' : 'garage', brand: 'Hot Wheels', finish: 'loose', qty: 1, hunt: '', tags: [], photos: [], fav: false, added: Date.now(), scale: '1:64', ...preset };
+    : { id: uid(), list: S.tab === 'wish' ? 'wish' : 'garage', col: S.col, brand: 'Hot Wheels', finish: 'loose', qty: 1, hunt: '', tags: [], photos: [], fav: false, added: Date.now(), scale: '1:64', ...preset };
   const inputs = {};
   const mk = ([key, labelKey, type]) => {
     let el;
@@ -636,13 +791,14 @@ function openForm(existing, preset = {}) {
     if (isFandom(it.wikiUrl)) go();
     else openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; it.wikiFrom = 'manual'; syncName(r.url); drawIcon(); setTimeout(go, 60); });
   };
-  const ownCount = S.items.filter(o => o.id !== it.id && it.name && o.brand === it.brand && norm(o.name) === norm(it.name)).length;
+  const ownCount = S.items.filter(o => colOf(o) === colOf(it) && o.id !== it.id && it.name && o.brand === it.brand && norm(o.name) === norm(it.name)).length;
   const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')), iconBox, matchNote, ownCount > 0 && h('p', { class: 'small' }, t('ownVersions', { n: ownCount })),
     h('div', { class: 'actions', style: 'position:static' },
       h('button', { type: 'button', class: 'btn small', onclick: () => openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; it.wikiFrom = 'manual'; syncName(r.url); drawIcon(); autoMatch(); }) }, '🔎 ' + t('findOnWiki')),
       h('button', { type: 'button', class: 'btn small', onclick: openVersionsFlow }, '🎨 ' + t('versionsBtn')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(wikiUrl(collect()), '_blank', 'noopener') }, '🔗 ' + t('wikiLink')),
-      h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink'))),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => openSell(collect()) }, '💰 ' + t('sellBtn'))),
     h('p', { class: 'small' }, t('valueNote')));
 
   const save = async () => {
@@ -757,18 +913,19 @@ const dataUrlToBlob = async u => (await fetch(u)).blob();
 function download(name, blob) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); }
 const stamp = () => new Date().toISOString().slice(0, 10);
 /* Imena fajlova: "Diecast Model Collection - 2026-12-24.xlsx", "... - Backup 2026-12-24.json", "... - Empty Template.xlsx" */
-const FILE_NAME = 'Diecast Model Collection';
+const FILE_NAME = 'My Diecast Model Collection';
+const colFile = () => (colName(S.col) || FILE_NAME).replace(/[\\/:*?"<>|]+/g, ' ').trim();
 
 async function exportJSON() {
   const out = [];
   for (const it of S.items) out.push({ ...it, icon: it.icon ? await blobToDataUrl(it.icon) : null, photos: await Promise.all((it.photos || []).map(blobToDataUrl)) });
-  download(FILE_NAME + ' - Backup ' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 1, items: out })], { type: 'application/json' }));
+  download(FILE_NAME + ' - Backup ' + stamp() + '.json', new Blob([JSON.stringify({ app: 'zbirka-autica', v: 2, cols: S.cols, items: out })], { type: 'application/json' }));
   toast(t('exportDone'));
 }
 const TABLE_COLS = ['list', 'name', 'brand', 'series', 'year', 'code', 'number', 'color', 'scale', 'finish', 'hunt', 'qty', 'barcode', 'price', 'date', 'value', 'valueDate', 'loc', 'tags', 'notes', 'fav', 'wikiUrl', 'deco'];
 function tableRows() {
   const head = TABLE_COLS.slice();
-  const rows = S.items.map(i => TABLE_COLS.map(c => c === 'tags' ? (i.tags || []).join('|') : c === 'fav' ? (i.fav ? 1 : 0) : (i[c] == null ? '' : i[c])));
+  const rows = mine().map(i => TABLE_COLS.map(c => c === 'tags' ? (i.tags || []).join('|') : c === 'fav' ? (i.fav ? 1 : 0) : (i[c] == null ? '' : i[c])));
   return { head, rows };
 }
 async function exportTable(kind) {
@@ -776,18 +933,18 @@ async function exportTable(kind) {
     const { head, rows } = tableRows();
     if (kind === 'csv') {
       const esc = v => { const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-      download(FILE_NAME + ' - ' + stamp() + '.csv', new Blob(['\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' }));
+      download(colFile() + ' - ' + stamp() + '.csv', new Blob(['\ufeff' + [head, ...rows].map(r => r.map(esc).join(',')).join('\n')], { type: 'text/csv' }));
     } else if (kind === 'xlsx') {
       toast(t('loading')); await loadLib('vendor/xlsx.full.min.js', 'XLSX');
       const ws = XLSX.utils.aoa_to_sheet([head, ...rows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Collection');
-      download(FILE_NAME + ' - ' + stamp() + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      download(colFile() + ' - ' + stamp() + '.xlsx', new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     } else {
       toast(t('loading')); await loadLib('vendor/docx.umd.js', 'docx');
       const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, PageOrientation } = window.docx;
       const cell = (txt, bold) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: String(txt), bold, size: 16 })] })] });
       const table = new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [new TableRow({ tableHeader: true, children: head.map(x => cell(x, true)) }), ...rows.map(r => new TableRow({ children: r.map(x => cell(x, false)) }))] });
-      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [new Paragraph({ children: [new TextRun({ text: FILE_NAME, bold: true, size: 32 })] }), table] }] });
-      download(FILE_NAME + ' - ' + stamp() + '.docx', await Packer.toBlob(doc));
+      const doc = new Document({ sections: [{ properties: { page: { size: { orientation: PageOrientation.LANDSCAPE } } }, children: [new Paragraph({ children: [new TextRun({ text: colFile(), bold: true, size: 32 })] }), table] }] });
+      download(colFile() + ' - ' + stamp() + '.docx', await Packer.toBlob(doc));
     }
     toast(t('exportDone'));
   } catch (e) { toast(e.message); }
@@ -837,7 +994,7 @@ async function wipeAll() {
   if (b === 'backup') await exportJSON();
   const c = await askChoice(t('wipeQ3Title'), t('wipeQ3', { n }), [['no', t('wipeNo')], ['yes', t('wipeYes'), 'danger']]);
   if (c !== 'yes') return;
-  await DB.clear(); S.items = []; render(); toast(t('wipeDone'));
+  await DB.clear(); S.items = []; S.cols = [{ id: DEFAULT_COL, name: DEFAULT_COL_NAME }]; S.col = DEFAULT_COL; saveCols(); render(); toast(t('wipeDone'));
 }
 
 /* ---------- Uvoz: CSV, Excel, Word, JSON (kolone se same prepoznaju) ---------- */
@@ -921,16 +1078,26 @@ function askChoice(title, text, buttons) {
   });
 }
 /* Uvoz: pita da li da doda na postojeće ili da prvo obriše staru bazu */
-async function commitImport(items) {
+async function commitImport(items, cols) {
+  const all = !!(cols && cols.length);                           // JSON kopija sa svim kolekcijama
+  const cur = all ? S.items : mine();
   let mode = 'add';
-  if (S.items.length) {
-    mode = await askChoice(t('importAskTitle'), t('importAsk', { n: items.length, m: S.items.length }),
-      [['add', t('importAdd')], ['replace', t('importReplace', { m: S.items.length }), 'danger'], ['cancel', t('cancel'), 'sec']]);
+  if (cur.length) {
+    const where = all ? t('importAllCols') : colName(S.col);
+    mode = await askChoice(t('importAskTitle'), t('importAskCol', { n: items.length, m: cur.length, c: where }),
+      [['add', t('importAdd')], ['replace', t('importReplaceCol', { m: cur.length, c: where }), 'danger'], ['cancel', t('cancel'), 'sec']]);
     if (!mode || mode === 'cancel') return toast(t('importCancelled'));
   }
-  const pool = mode === 'replace' ? [] : S.items.slice(); let dups = 0;
-  for (const i of items) { if (i.list === 'garage' && findDuplicates(i, pool).length) dups++; pool.push(i); }
-  if (mode === 'replace') await DB.clear();
+  items.forEach(i => { if (!all || !i.col) i.col = S.col; });
+  if (all) for (const c of cols) if (!S.cols.some(x => x.id === c.id)) S.cols.push({ id: c.id, name: c.name });
+  const pool = mode === 'replace' ? (all ? [] : S.items.filter(i => colOf(i) !== S.col)) : S.items.slice(); let dups = 0;
+  for (const i of items) { if (i.list === 'garage' && findDuplicates(i, pool.filter(x => colOf(x) === colOf(i))).length) dups++; pool.push(i); }
+  if (mode === 'replace') {
+    if (all) { await DB.clear(); S.cols = cols.map(c => ({ id: c.id, name: c.name })); if (!S.cols.some(c => c.id === S.col)) S.col = S.cols[0].id; }
+    else await DB.delMany(cur.map(i => i.id));
+  }
+  for (const i of items) if (!S.cols.some(c => c.id === colOf(i))) S.cols.push({ id: colOf(i), name: colOf(i) === DEFAULT_COL ? DEFAULT_COL_NAME : colOf(i) });
+  saveCols();
   await DB.putMany(items); S.items = await DB.all(); render();
   toast(t('importDone', { n: items.length }) + (dups ? t('importDup', { d: dups }) : ''));
   if (items.some(i => !i.icon && (i.brand === 'Hot Wheels' || i.brand === 'Matchbox'))) bulkIcons(false);
@@ -942,7 +1109,7 @@ async function importAny(file) {
       if (!data.items) throw new Error('JSON?');
       const list = [];
       for (const it of data.items) { it.photos = await Promise.all((it.photos || []).map(dataUrlToBlob)); it.icon = it.icon ? await dataUrlToBlob(it.icon) : null; list.push(it); }
-      await commitImport(list);
+      await commitImport(list, Array.isArray(data.cols) ? data.cols.filter(c => c && c.id && c.name) : null);
       return;
     }
     toast(t('loading'));

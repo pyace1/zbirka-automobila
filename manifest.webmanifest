@@ -1,6 +1,6 @@
 {
-  "name": "Zbirka autića",
-  "short_name": "Zbirka",
+  "name": "My Diecast Model Collection",
+  "short_name": "My Collection",
   "description": "Kolekcija Hot Wheels, Matchbox i Majorette autića",
   "start_url": "./index.html",
   "scope": "./",

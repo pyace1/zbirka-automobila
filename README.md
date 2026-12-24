@@ -26,3 +26,10 @@ Lokalno: `python -m http.server 8765` u ovom folderu, pa `http://127.0.0.1:8765`
 - Cene se ne povlače automatski (nema besplatnog javnog izvora); link vodi na prodate ponude, vrednost upisuješ ručno.
 - Novi jezik: dodaj blok u `i18n.js` i naziv u `LANG_NAMES`.
 - Biblioteke u `vendor/`: SheetJS (xlsx), mammoth, docx (licence u istom folderu).
+
+## Collections, compare, wishlist, eBay
+- **Several collections** (yours, your brother's...): switch at the top of the list, manage them in *More*. Each has its own cars and wishlist; import/export works on the active collection, the JSON backup holds all of them.
+- **Compare** tab: pick two collections, see what is in both / missing in yours / only yours, and add missing models straight to the wishlist (by exact version or by model name).
+- **Wishlist**: every model has a eBay search link, plus an eBay button next to the search box.
+- **Sell**: prepares an eBay listing (title up to 80 characters + description with all data) and copies it. eBay does not allow pre-filling its form from another site and the app has no server, so you paste it on eBay yourself and add photos and condition there.
+- **Support link**: set `TIP.url` in `app.js` (Ko-fi / Buy Me a Coffee / PayPal.me / Revolut.me); the section stays hidden while it is empty.
