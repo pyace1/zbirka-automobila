@@ -987,7 +987,7 @@ async function openScan(onCode) {
 async function shareCard(it) {
   const W = 1080, c = document.createElement('canvas'); c.width = W; c.height = W;
   const g = c.getContext('2d');
-  g.fillStyle = '#d32f2f'; g.fillRect(0, 0, W, W); g.fillStyle = '#fff'; g.fillRect(40, 40, W - 80, W - 80);
+  g.fillStyle = '#ffb454'; g.fillRect(0, 0, W, W); g.fillStyle = '#fff'; g.fillRect(40, 40, W - 80, W - 80);
   if (it.photos && it.photos[0]) {
     const img = await createImageBitmap(it.photos[0]);
     const bw = W - 120, bh = 640, k = Math.max(bw / img.width, bh / img.height);
@@ -998,7 +998,7 @@ async function shareCard(it) {
   g.font = '40px system-ui,sans-serif'; g.fillStyle = '#555';
   g.fillText([it.brand, it.series, it.year].filter(Boolean).join(' · ').slice(0, 44), 70, 862);
   g.fillText([it.color, it.hunt, it.number].filter(Boolean).join(' · ').slice(0, 44), 70, 918);
-  g.font = 'bold 34px system-ui,sans-serif'; g.fillStyle = '#d32f2f'; g.fillText('Zbirka autića', 70, 980);
+  g.font = 'bold 34px system-ui,sans-serif'; g.fillStyle = '#a8510a'; g.fillText('My Diecast Model Collection', 70, 980);
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   const file = new File([blob], 'car.png', { type: 'image/png' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: it.name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
