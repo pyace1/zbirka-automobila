@@ -153,28 +153,28 @@ function matches(it, q) {
   return true;
 }
 const sc = i => norm(i.scale) || norm(DEFAULT_SCALE);   // prazna razmera = 1:64
+/* Isti model: isti barkod, ILI isti naziv + marka + razmera, a godina/boja/serija/grafika/kod se poklapaju ili su kod jednog prazni.
+   Pakovanje (u kutiji / izvađen) se NE računa: kutija i izvađen primerak istog modela jesu duplikat. */
+const soft = (a, b) => !a || !b || a === b;
+function sameModel(a, b) {
+  if (a.id === b.id) return false;
+  if (a.barcode && b.barcode && a.barcode === b.barcode) return true;
+  return norm(a.name) !== '' && norm(a.name) === norm(b.name) && a.brand === b.brand && sc(a) === sc(b)
+    && soft(String(a.year || ''), String(b.year || '')) && soft(norm(a.color), norm(b.color)) && soft(norm(a.series), norm(b.series))
+    && soft(norm(a.deco), norm(b.deco)) && soft(norm(a.code), norm(b.code));
+}
 function findDuplicates(item, pool = S.items.filter(x => colOf(x) === colOf(item))) {
-  return pool.filter(o => o.id !== item.id && o.list === 'garage' && (
-    (item.barcode && o.barcode && item.barcode === o.barcode) ||
-    (item.code && o.code && norm(item.code) === norm(o.code)) ||
-    (norm(o.name) === norm(item.name) && o.brand === item.brand && sc(o) === sc(item) && (!item.year || !o.year || item.year === o.year) && norm(o.color) === norm(item.color))
-  ));
+  return pool.filter(o => o.list === 'garage' && (sameModel(item, o) || (o.id !== item.id && item.code && o.code && norm(item.code) === norm(o.code))));
 }
 
-/* Duplikati: isti barkod ili ista kombinacija marka + naziv + godina + boja + serija + grafika + kod */
+/* Grupe duplikata (povezane komponente po sameModel) */
 function findDupGroups(items) {
-  const byKey = new Map();
-  const add = (k, it) => { if (!k) return; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(it); };
-  for (const it of items) {
-    add(it.barcode ? 'b:' + it.barcode : '', it);
-    add('n:' + [it.brand, norm(it.name), sc(it), it.year || '', norm(it.color), norm(it.series), norm(it.deco), norm(it.code)].join('|'), it);
-  }
-  const seen = new Set(); const groups = [];
-  for (const g of byKey.values()) {
-    if (g.length < 2) continue;
-    const sig = g.map(i => i.id).sort().join(',');
-    if (!seen.has(sig)) { seen.add(sig); groups.push(g); }
-  }
+  const parent = items.map((_, i) => i);
+  const find = x => parent[x] === x ? x : (parent[x] = find(parent[x]));
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) if (sameModel(items[i], items[j])) parent[find(i)] = find(j);
+  const byRoot = new Map();
+  items.forEach((it, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(it); });
+  const groups = [...byRoot.values()].filter(g => g.length > 1);
   return { groups, ids: new Set(groups.flat().map(i => i.id)) };
 }
 
