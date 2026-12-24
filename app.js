@@ -176,16 +176,30 @@ function wikiNameFromUrl(url) {
   if (!/^https:\/\/(hotwheels|matchbox)\.fandom\.com\/wiki\//.test(url || '')) return '';
   try { return decodeURIComponent(new URL(url).pathname.replace('/wiki/', '')).replace(/_/g, ' ').replace(/\s*\(disambiguation\)\s*$/i, '').trim(); } catch (e) { return ''; }
 }
+/* Naslov na wikiju sadrži sve reči upisanog imena ("Dodge" ⊂ "1978 Dodge Li'l Red Express Truck") */
+const nameHit = (title, name) => { const nt = norm(title), toks = norm(name).split(' ').filter(Boolean); return toks.length > 0 && toks.every(tk => nt.includes(tk)); };
+const hasYear = (title, year) => !!year && new RegExp('(^|\\D)' + year + '(\\D|$)').test(title);
+/* Pretraga po imenu + po imenu i godini; naslovi sa tom godinom idu prvi (npr. "Dodge" 1978 → "1978 Dodge Li'l Red Express Truck") */
+async function wikiSearchSmart(src, name, year) {
+  const res = await wikiSearch(src, name);
+  if (!year) return res;
+  let more = []; try { more = await wikiSearch(src, name + ' ' + year); } catch (e) { /* ostaje obična pretraga */ }
+  const all = [...res]; for (const r of more) if (!all.some(x => x.url === r.url)) all.push(r);
+  const yr = all.filter(r => hasYear(r.title, year) && nameHit(r.title, name));
+  return [...yr, ...all.filter(r => !yr.includes(r))];
+}
 /* Biranje modela na wikiju: korisnik potvrdi pravi rezultat, mala slika postaje ikonica */
 function openWikiPicker(it, onPick) {
   const dlg = $('#wikiDlg');
   const srcSel = h('select', {}, Object.entries(WIKI_SOURCES).map(([k, s]) => h('option', { value: k, selected: k === defaultWikiSource(it) }, s.name)));
-  const q = h('input', { type: 'search', value: [it.name, it.brand === 'Hot Wheels' || it.brand === 'Matchbox' ? '' : it.brand].filter(Boolean).join(' ') });
+  const initialQ = [it.name, it.brand === 'Hot Wheels' || it.brand === 'Matchbox' ? '' : it.brand].filter(Boolean).join(' ');
+  const q = h('input', { type: 'search', value: initialQ });
   const list = h('div');
   const run = async () => {
     list.replaceChildren(h('p', { class: 'small' }, t('loading')));
     try {
-      const src = WIKI_SOURCES[srcSel.value]; const res = await wikiSearch(src, q.value.trim());
+      const src = WIKI_SOURCES[srcSel.value]; const qq = q.value.trim();
+      const res = qq === initialQ ? await wikiSearchSmart(src, it.name, it.year) : await wikiSearch(src, qq);
       list.replaceChildren(...(res.length ? res.map(r => h('div', { class: 'found' },
         h('div', { class: 'wthumb' }, r.thumb ? h('img', { src: r.thumb, alt: '', referrerpolicy: 'no-referrer' }) : '🏎️'),
         h('div', { style: 'flex:1;min-width:0' }, h('div', { style: 'font-weight:600' }, r.title), h('a', { class: 'wikilink', href: r.url, target: '_blank', rel: 'noopener' }, '↗ ' + t('wikiOpen'))),
@@ -274,22 +288,27 @@ function findWikiPage(it) {
   if (!modelPageCache.has(key)) modelPageCache.set(key, (async () => {
     const src = it.brand === 'Hot Wheels' ? WIKI_SOURCES.hw : it.brand === 'Matchbox' ? WIKI_SOURCES.mb : null;
     if (!src || !it.name) return null;
-    const res = await wikiSearch(src, it.name); const n = norm(it.name);
-    const prefixN = res.filter(r => norm(r.title).startsWith(n)).length;   // koliko naslova počinje upisanim imenom (1 = jednoznačno)
-    const pick = res.find(r => norm(r.title) === n) || res.find(r => norm(r.title).startsWith(n)) || res[0] || null;
+    const res = await wikiSearchSmart(src, it.name, it.year); const n = norm(it.name);
+    // naslov sa istom godinom i svim rečima imena (jedini) je najpouzdaniji pogodak
+    const yr = res.filter(r => hasYear(r.title, it.year) && nameHit(r.title, it.name));
+    if (yr.length === 1) return { ...yr[0], prefixN: 1 };
+    const prefixN = res.filter(r => nameHit(r.title, it.name)).length;     // koliko naslova sadrži upisano ime (1 = jednoznačno)
+    const pick = res.find(r => norm(r.title) === n) || res.find(r => nameHit(r.title, it.name)) || res[0] || null;
     return pick && { ...pick, prefixN };
   })().catch(() => null));
   return modelPageCache.get(key);
 }
 async function autoIcon(it) {
   const found = await findWikiPage(it);
-  const url = (isFandom(it.wikiUrl) ? it.wikiUrl : found && found.url) || '';
+  // link koji je aplikacija sama stavila ranije (ne korisnik) se ne računa kao potvrđen, pa se pretraga ponavlja
+  const autoSet = it.wikiFrom === 'auto' || (!it.wikiFrom && ['auto', 'auto-model'].includes(it.iconFrom));
+  const confirmed = isFandom(it.wikiUrl) && !autoSet;                      // korisnik je sam potvrdio stranicu
+  const url = (confirmed ? it.wikiUrl : found && found.url) || (isFandom(it.wikiUrl) ? it.wikiUrl : '');
   if (!url) return { status: 'none' };
   let vs = []; try { vs = await getVersions(url); } catch (e) { /* stranica bez tabele */ }
   const m = bestVersion(vs, it);
   const wname = wikiNameFromUrl(url);
-  const confirmed = isFandom(it.wikiUrl);                                  // korisnik je sam potvrdio stranicu
-  const starts = !!wname && norm(wname).startsWith(norm(it.name));         // upisano ime je početak pravog naziva
+  const starts = !!wname && nameHit(wname, it.name);                       // upisano ime je deo pravog naziva
   if (m.status === 'one' && m.v.photo) { const icon = await versionIcon(m.v); if (icon) return { status: 'version', icon, url, name: confirmed || starts ? wname : '' }; }
   // bez pogotka po boji/broju: ime menjamo samo ako je potvrđeno ili jedini naslov koji počinje upisanim imenom (nema nagađanja)
   const unique = starts && found && found.url === url && found.prefixN === 1;
@@ -315,8 +334,10 @@ async function bulkIcons(redo) {
       try {
         const r = await autoIcon(it);
         const fix = r.name && r.name !== it.name; if (fix) { it.name = r.name; stat.renamed++; }
-        if (r.status !== 'none') { it.icon = r.icon; it.iconFrom = r.status === 'version' ? 'auto' : 'auto-model'; it.wikiUrl = it.wikiUrl || r.url; await DB.put(it); stat[r.status]++; }
-        else { if ((r.url && !it.wikiUrl) || fix) { it.wikiUrl = it.wikiUrl || r.url; await DB.put(it); } stat.none++; }
+        // r.url je stranica koju je pretraga stvarno koristila (kod korisnikove potvrđene stranice to je njegov link)
+        const urlChanged = !!r.url && r.url !== it.wikiUrl; if (urlChanged) { it.wikiUrl = r.url; it.wikiFrom = 'auto'; }
+        if (r.status !== 'none') { it.icon = r.icon; it.iconFrom = r.status === 'version' ? 'auto' : 'auto-model'; await DB.put(it); stat[r.status]++; }
+        else { if (fix || urlChanged) await DB.put(it); stat.none++; }
       } catch (e) { stat.none++; }
       stat.done++; paint();
     }
@@ -608,12 +629,12 @@ function openForm(existing, preset = {}) {
   const openVersionsFlow = () => {
     const go = () => openVersions({ ...collect(), wikiUrl: it.wikiUrl }, { fill: applyVersion });
     if (isFandom(it.wikiUrl)) go();
-    else openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; syncName(r.url); drawIcon(); setTimeout(go, 60); });
+    else openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; it.wikiFrom = 'manual'; syncName(r.url); drawIcon(); setTimeout(go, 60); });
   };
   const ownCount = S.items.filter(o => o.id !== it.id && it.name && o.brand === it.brand && norm(o.name) === norm(it.name)).length;
   const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')), iconBox, matchNote, ownCount > 0 && h('p', { class: 'small' }, t('ownVersions', { n: ownCount })),
     h('div', { class: 'actions', style: 'position:static' },
-      h('button', { type: 'button', class: 'btn small', onclick: () => openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; syncName(r.url); drawIcon(); autoMatch(); }) }, '🔎 ' + t('findOnWiki')),
+      h('button', { type: 'button', class: 'btn small', onclick: () => openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; it.wikiFrom = 'manual'; syncName(r.url); drawIcon(); autoMatch(); }) }, '🔎 ' + t('findOnWiki')),
       h('button', { type: 'button', class: 'btn small', onclick: openVersionsFlow }, '🎨 ' + t('versionsBtn')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(wikiUrl(collect()), '_blank', 'noopener') }, '🔗 ' + t('wikiLink')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink'))),
