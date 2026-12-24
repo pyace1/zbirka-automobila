@@ -51,6 +51,12 @@ textarea{min-height:70px;resize:vertical}
 .wthumb img{width:100%;height:100%;object-fit:contain;background:#fff}
 .iconbox{display:flex;gap:10px;align-items:center;margin-bottom:8px}
 .found .btn{flex:0 0 auto}
+.totalbar{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:10px}
+.dupline{display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--warn);font-weight:600;margin-bottom:6px}
+.dupline.ok{color:var(--ok);font-weight:400}
+.sumline{font-size:1.15rem;font-weight:700}
+progress{height:14px}
+@media (min-width:900px){main{max-width:1200px}.grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}dialog{width:min(640px,100vw - 16px)}}
 .wikilink{font-size:.75rem;color:var(--red);text-decoration:none}
 .empty{text-align:center;color:var(--muted);padding:40px 10px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
