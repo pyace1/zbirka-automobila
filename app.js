@@ -64,6 +64,10 @@ function toast(msg) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600);
 }
 
+/* Izvor slike ikonice (za otvaranje slike u punoj veličini na wikiju): blob -> URL sa wikija; pri čuvanju ide u it.iconSrc */
+const iconSrcOf = new WeakMap();
+const stampIcon = it => { if (!it.icon) { delete it.iconSrc; } else if (iconSrcOf.has(it.icon)) it.iconSrc = iconSrcOf.get(it.icon); return it; };
+
 /* ---------- Baza (IndexedDB) ---------- */
 const DB = {
   db: null,
@@ -78,7 +82,7 @@ const DB = {
   store(mode) { return DB.db.transaction('items', mode).objectStore('items'); },
   run(mode, fn) { return new Promise((res, rej) => { const r = fn(DB.store(mode)); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   all() { return DB.run('readonly', s => s.getAll()); },
-  put(it) { return DB.run('readwrite', s => s.put(it)); },
+  put(it) { stampIcon(it); return DB.run('readwrite', s => s.put(it)); },
   del(id) { return DB.run('readwrite', s => s.delete(id)); },
   clear() { return DB.run('readwrite', s => s.clear()); },
   delMany(ids) {
@@ -90,7 +94,7 @@ const DB = {
   putMany(list) {
     return new Promise((res, rej) => {
       const tx = DB.db.transaction('items', 'readwrite'); const st = tx.objectStore('items');
-      list.forEach(i => st.put(i)); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+      list.forEach(i => st.put(stampIcon(i))); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
     });
   },
 };
@@ -243,7 +247,7 @@ function openWikiPicker(it, onPick) {
         h('button', { type: 'button', class: 'btn small', onclick: async () => {
           try {
             let icon = null;
-            if (r.thumb) icon = await shrink(await (await fetch(r.thumb)).blob(), 200);
+            if (r.thumb) { icon = await shrink(await (await fetch(r.thumb)).blob(), 200); iconSrcOf.set(icon, r.thumb); }
             onPick({ icon, url: r.url }); dlg.close(); toast(t('wikiSet'));
           } catch (e) { toast(t('wikiErr') + e.message); }
         } }, t('wikiConfirm')))) : [h('p', { class: 'small' }, t('wikiNoResults'))]));
@@ -316,7 +320,39 @@ function bestVersion(vs, o) {
   return { status: 'many', n: hits.length };
 }
 async function versionIcon(v) {
-  return v.photo ? shrink(await (await fetch(v.photo)).blob(), 200) : null;
+  if (!v.photo) return null;
+  const b = await shrink(await (await fetch(v.photo)).blob(), 200); iconSrcOf.set(b, v.photo); return b;
+}
+/* Slika u punoj veličini: sa mini-slike (fandom ".../scale-to-width-down/220", Wikipedia ".../thumb/.../200px-X") skidamo oznaku smanjenja */
+function fullImage(u) {
+  if (!u) return '';
+  return u.replace(/\/scale-to-width-down\/\d+/, '').replace(/\/smart\/width\/\d+\/height\/\d+/, '')
+    .replace(/\/thumb\/([0-9a-f]\/[0-9a-f]{2}\/[^/]+)\/[^/]+$/, '/$1');
+}
+async function resolveFullIcon(it) {
+  if (it.iconSrc) return fullImage(it.iconSrc);
+  // starije ikonice nemaju zapamćen izvor: nađi verziju (po boji/broju) na wiki stranici, pa glavnu sliku stranice
+  const page = isFandom(it.wikiUrl) ? it.wikiUrl : ((await findWikiPage(it)) || {}).url;
+  if (!page) return '';
+  if (isFandom(page)) {
+    try { const m = bestVersion(await getVersions(page), it); if (m.status === 'one' && m.v.photo) return fullImage(m.v.photo); } catch (e) { /* pređi na glavnu sliku */ }
+    try {
+      const u = new URL(page); const src = Object.values(WIKI_SOURCES).find(x => x.host === u.host);
+      const r = await fetch(`${src.api}?action=query&titles=${encodeURIComponent(decodeURIComponent(u.pathname.replace('/wiki/', '')))}&redirects=1&prop=pageimages&piprop=original&format=json&origin=*`);
+      const p = Object.values(((await r.json()).query || {}).pages || {})[0];
+      if (p && p.original && p.original.source) return p.original.source;
+    } catch (e) { /* bez slike */ }
+  }
+  return '';
+}
+async function openFullIcon(it) {
+  const w = window.open('about:blank', '_blank');           // otvori odmah (da blokator iskačućih prozora ne reaguje), pa usmeri
+  if (w) w.opener = null;
+  toast(t('iconOpening'));
+  let url = ''; try { url = await resolveFullIcon(it); } catch (e) { /* ispod: stranica wikija */ }
+  const fallback = isFandom(it.wikiUrl) ? it.wikiUrl : wikiUrl(it);
+  if (!url) toast(t('iconNoFull'));
+  if (w) w.location.href = url || fallback; else window.location.href = url || fallback;
 }
 /* ---- Automatska ikonica: nađi stranicu modela na wikiju pa verziju po boji / broju (npr. 45/250) / toy kodu ---- */
 const modelPageCache = new Map();
@@ -350,7 +386,7 @@ async function autoIcon(it) {
   // bez pogotka po boji/broju: ime menjamo samo ako je potvrđeno ili jedini naslov koji počinje upisanim imenom (nema nagađanja)
   const unique = starts && found && found.url === url && found.prefixN === 1;
   const name = confirmed || unique ? wname : '';
-  if (found && found.thumb && found.url === url) return { status: 'model', icon: await shrink(await (await fetch(found.thumb)).blob(), 200), url, name };
+  if (found && found.thumb && found.url === url) { const icon = await shrink(await (await fetch(found.thumb)).blob(), 200); iconSrcOf.set(icon, found.thumb); return { status: 'model', icon, url, name }; }
   return { status: 'none', url, name: m.status === 'one' ? (confirmed || starts ? wname : '') : name };
 }
 /* Prolazi kroz sve modele bez ikonice i kači sliku sa wikija; prikazuje napredak */
@@ -658,7 +694,7 @@ function renderList(view) {
     return;
   }
   const mkCard = it => h('div', { class: 'card', onclick: () => openForm(it) },
-      h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : it.icon ? h('img', { class: 'icon', src: iconUrl(it), alt: '', loading: 'lazy' }) : '🏎️'),
+      h('div', { class: 'thumb' }, it.photos && it.photos.length ? h('img', { src: photoUrl(it, 0), alt: '', loading: 'lazy' }) : it.icon ? h('img', { class: 'icon wikiimg', src: iconUrl(it), alt: '', loading: 'lazy', title: t('iconFull'), onclick: e => { e.stopPropagation(); openFullIcon(it); } }) : '🏎️'),
       it.hunt && h('span', { class: 'badge' }, it.hunt),
       it.qty > 1 && h('span', { class: 'badge qty' }, '×' + it.qty),
       h('div', { class: 'info' },
@@ -817,7 +853,7 @@ function openForm(existing, preset = {}) {
   const iconBox = h('div', { class: 'iconbox' });
   const drawIcon = () => {
     iconBox.replaceChildren();
-    if (it.icon) iconBox.append(h('div', { class: 'ph' }, h('img', { src: URL.createObjectURL(it.icon), alt: '' })),
+    if (it.icon) iconBox.append(h('div', { class: 'ph' }, h('img', { class: 'wikiimg', src: URL.createObjectURL(it.icon), alt: '', title: t('iconFull'), onclick: () => openFullIcon(it) })),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => { it.icon = null; drawIcon(); } }, t('wikiClear')));
   };
   drawIcon();
