@@ -181,6 +181,18 @@ it: { cancel: 'Annulla', importAskTitle: 'Importa: cosa fare con la collezione a
   iconsPanel: 'Icone dal wiki', iconsAll: 'Trova le icone per tutti i modelli senza icona', iconsRedo: 'Rifai tutte le icone automatiche', iconsTitle: 'Ricerca delle icone sul wiki', iconsHint: 'Per ogni modello Hot Wheels / Matchbox l’app trova la pagina wiki e sceglie l’immagine per colore, numero di collezione (es. 45/250), codice toy o anno. Se nessuna versione corrisponde, usa l’immagine principale del modello.', iconsProgress: '{d} / {n} · versione esatta: {a} · immagine del modello: {b} · non trovato: {c}', iconsStop: 'Ferma', iconsDone: 'Fatto. Versione esatta: {a} · immagine del modello: {b} · non trovato: {c} · saltati: {s}' },
 };
 for (const [lang, extra] of Object.entries(I18N_EXTRA2)) Object.assign(I18N[lang], extra);
+/* Ime modela iz wikija */
+const I18N_EXTRA4 = {
+  en: { nameFromWiki: 'Name set from wiki: {n}', iconsRenamed: ' · names corrected from wiki: {r}' },
+  sr: { nameFromWiki: 'Ime preuzeto sa wikija: {n}', iconsRenamed: ' · ispravljeno imena sa wikija: {r}' },
+  de: { nameFromWiki: 'Name aus dem Wiki übernommen: {n}', iconsRenamed: ' · Namen aus dem Wiki korrigiert: {r}' },
+  sk: { nameFromWiki: 'Názov prevzatý z wiki: {n}', iconsRenamed: ' · opravených názvov z wiki: {r}' },
+  hr: { nameFromWiki: 'Ime preuzeto s wikija: {n}', iconsRenamed: ' · ispravljeno imena s wikija: {r}' },
+  es: { nameFromWiki: 'Nombre tomado de la wiki: {n}', iconsRenamed: ' · nombres corregidos desde la wiki: {r}' },
+  fr: { nameFromWiki: 'Nom repris du wiki : {n}', iconsRenamed: ' · noms corrigés depuis le wiki : {r}' },
+  it: { nameFromWiki: 'Nome preso dal wiki: {n}', iconsRenamed: ' · nomi corretti dal wiki: {r}' },
+};
+for (const [lang, extra] of Object.entries(I18N_EXTRA4)) Object.assign(I18N[lang], extra);
 /* Prazan šablon i trostepeno brisanje */
 const I18N_EXTRA3 = {
 en: { tplTitle: 'Download an empty template', tplHint: 'Fill in the table and import it. Columns are matched automatically.', tplWordHint: 'Fill in the FIRST table (one car per row) and import this file. The second table explains the columns.', tplColumn: 'Column', tplMeaning: 'Meaning', tplExample: 'Example / allowed values',
