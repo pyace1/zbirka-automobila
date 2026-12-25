@@ -759,14 +759,48 @@ function renderStats(view) {
 /* Dobrovoljna podrška: nalepi link (Ko-fi, Buy Me a Coffee, PayPal.me...) u url. Dok je prazan, odeljak se ne prikazuje. */
 const TIP = { url: '' };
 async function findHuntsInRecords() {
-  const hits = [];
+  const hits = [], todo = [];
   for (const it of S.items) {
     if (it.hunt) continue;
-    const d = detectHunt(it.series, it.name, it.deco, it.notes, (it.tags || []).join(' '));
-    if (d) { it.hunt = d; hits.push(it); }
+    const d = detectHunt(it.series, it.name, it.deco, it.notes, it.color, it.code, it.number, it.loc, (it.tags || []).join(' '));
+    if (d) { it.hunt = d; hits.push(it); } else if (isFandom(it.wikiUrl) && (it.brand === 'Hot Wheels' || it.brand === 'Matchbox')) todo.push(it);
+  }
+  // ostali: pogledaj verziju na wiki stranici modela (serija "Treasure Hunts", napomena "Super Treasure Hunt"...)
+  if (todo.length) {
+    toast(t('huntWorking', { n: todo.length }));
+    for (const it of todo) {
+      try {
+        const m = bestVersion(await getVersions(it.wikiUrl), it);
+        if (m.status === 'one') { const d = detectHunt(m.v.series, m.v.notes, m.v.section, m.v.deco); if (d) { it.hunt = d; hits.push(it); } }
+      } catch (e) { /* stranica bez tabele ili bez mreže */ }
+    }
   }
   if (hits.length) await DB.putMany(hits);
   render(); toast(t('huntDone', { n: hits.length }));
+}
+const fmtMin = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function themePanel() {
+  const cur = localStorage.theme || 'auto';
+  const sel = h('select', { onchange: e => { Theme.set('theme', e.target.value); render(); } },
+    [['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark'], ['black', 'themeBlack'], ['sun', 'themeSun']].map(([v, k]) => h('option', { value: v, selected: v === cur }, t(k))));
+  const p = h('div', { class: 'panel' }, h('h2', {}, t('themeTitle')), sel);
+  const eff = Theme.effective();
+  p.append(h('p', { class: 'small' }, t('themeNow', { m: t(eff === 'light' ? 'themeLight' : eff === 'black' ? 'themeBlack' : 'themeDark') })));
+  if (cur === 'sun') {
+    let g = null; try { g = JSON.parse(localStorage.geo || 'null'); } catch (e) { /* bez lokacije */ }
+    const sr = g ? Theme.sunMinutes(g.lat, g.lon, new Date(), true) : null, ss = g ? Theme.sunMinutes(g.lat, g.lon, new Date(), false) : null;
+    p.append(h('p', { class: 'small' }, t('themeSunHint')),
+      h('p', { class: 'small' }, g && sr != null && ss != null ? t('themeLocOn', { r: fmtMin(sr), s: fmtMin(ss) }) : t('themeLocOff')),
+      h('div', { class: 'actions', style: 'position:static;margin:6px 0' },
+        h('button', { class: 'btn', onclick: async () => { try { await Theme.useLocation(); render(); toast(t('themeLocSaved')); } catch (e) { toast(t('themeLocErr')); } } }, '📍 ' + t('themeLoc')),
+        g && h('button', { class: 'btn sec', onclick: () => { Theme.clearLocation(); render(); } }, t('themeLocClear'))),
+      h('div', { class: 'small', style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+        t('themeFrom'), h('input', { type: 'time', style: 'width:auto', value: localStorage.nightFrom || '19:00', onchange: e => { Theme.set('nightFrom', e.target.value); render(); } }),
+        t('themeTo'), h('input', { type: 'time', style: 'width:auto', value: localStorage.nightTo || '07:00', onchange: e => { Theme.set('nightTo', e.target.value); render(); } })),
+      h('div', { class: 'small', style: 'margin-top:8px;display:flex;gap:8px;align-items:center' }, t('themeNightStyle'),
+        h('select', { style: 'width:auto', onchange: e => { Theme.set('nightStyle', e.target.value); render(); } }, [['dark', 'themeDark'], ['black', 'themeBlack']].map(([v, k]) => h('option', { value: v, selected: (localStorage.nightStyle || 'dark') === v }, t(k))))));
+  }
+  return p;
 }
 function renderMore(view) {
   const colPanel = h('div', { class: 'panel' }, h('h2', {}, t('colManage')), h('p', { class: 'small' }, t('colHint')));
@@ -780,6 +814,7 @@ function renderMore(view) {
   }
   colPanel.append(h('div', { class: 'actions', style: 'position:static;margin-top:8px' }, h('button', { class: 'btn', onclick: () => { if (addCollection(prompt(t('colNamePrompt')))) { render(); toast(t('colAdded')); } } }, '＋ ' + t('colNew'))));
   view.append(colPanel);
+  view.append(themePanel());
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('language')),
     h('select', { onchange: e => { S.lang = e.target.value; localStorage.lang = S.lang; render(); } }, Object.entries(LANG_NAMES).map(([c, n]) => h('option', { value: c, selected: c === S.lang }, n)))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('currency')),
