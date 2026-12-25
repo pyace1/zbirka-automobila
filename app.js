@@ -112,6 +112,16 @@ function iconUrl(it) {
   return urlCache.get(k);
 }
 
+/* Prepoznavanje Treasure Hunt / Super Treasure Hunt / Chase iz bilo kog teksta (serija, napomena, naziv, kolona...) */
+function detectHunt(...texts) {
+  const x = texts.filter(Boolean).join(' | ');
+  if (!x) return '';
+  if (/super[\s-]*(treasure|t[\s-]?hunt|th\b)|\bsth\b/i.test(x) || /\bS\.?T\.?H\b/.test(x)) return 'STH';
+  if (/treasure[\s-]*hunt|\bt[\s-]?hunts?\b/i.test(x) || /\bTH\b/.test(x)) return 'TH';
+  if (/\bchase\b/i.test(x)) return 'Chase';
+  return '';
+}
+
 /* ---------- Pretraga po SVIM poljima ---------- */
 const FIELD_ALIASES = {
   name: ['name', 'naziv', 'model', 'ime', 'nom', 'nombre', 'nome', 'nazov', 'nazwa'],
@@ -123,7 +133,7 @@ const FIELD_ALIASES = {
   color: ['color', 'colour', 'boja', 'farbe', 'couleur', 'colore', 'farba', 'barva'],
   scale: ['scale', 'razmera', 'mjerilo', 'massstab', 'echelle', 'escala', 'scala', 'mierka'],
   finish: ['finish', 'condition', 'stanje', 'zustand', 'etat', 'estado', 'condizione', 'stav'],
-  hunt: ['hunt', 'special', 'posebno', 'chase'],
+  hunt: ['hunt', 'special', 'posebno', 'chase', 'th', 'sth', 't hunt', 'treasure', 'treasure hunt', 'super treasure hunt', 'special edition', 'edition', 'rarity', 'retko'],
   qty: ['qty', 'kolicina', 'menge', 'quantite', 'cantidad', 'quantita', 'mnozstvo'],
   barcode: ['barcode', 'barkod', 'ean', 'upc'],
   price: ['price', 'cena', 'cijena', 'preis', 'prix', 'precio', 'prezzo'],
@@ -424,7 +434,7 @@ async function bulkIcons(redo) {
 async function versionToItem(base, v, k) {
   let icon = base.icon || null; try { icon = (await versionIcon(v)) || icon; } catch (e) { /* ostaje bez slike */ }
   return { id: uid(), added: Date.now() + k, photos: [], icon, iconFrom: 'version', name: wikiNameFromUrl(base.wikiUrl) || base.name, brand: base.brand, series: v.series, year: parseInt(v.year, 10) || null,
-    code: v.code, number: v.number, color: v.color, deco: v.deco, scale: base.scale || '1:64', finish: 'loose', hunt: '', qty: 1, barcode: '', price: null, date: '', value: null, valueDate: '', loc: '',
+    code: v.code, number: v.number, color: v.color, deco: v.deco, scale: base.scale || '1:64', finish: 'loose', hunt: detectHunt(v.series, v.notes, v.section, v.deco), qty: 1, barcode: '', price: null, date: '', value: null, valueDate: '', loc: '',
     tags: [], notes: [v.wheels && 'Wheels: ' + v.wheels, v.base && 'Base: ' + v.base, v.country, v.notes].filter(Boolean).join(' · '), fav: false, list: base.list || 'garage', col: base.col || S.col, wikiUrl: base.wikiUrl };
 }
 const ownsVersion = (base, v) => mine().some(o => o.list === 'garage' && norm(o.name) === norm(base.name) && o.brand === base.brand && String(o.year || '') === String(parseInt(v.year, 10) || '') && norm(o.color) === norm(v.color) && norm(o.series) === norm(v.series) && norm(o.deco) === norm(v.deco));
@@ -748,6 +758,16 @@ function renderStats(view) {
 
 /* Dobrovoljna podrška: nalepi link (Ko-fi, Buy Me a Coffee, PayPal.me...) u url. Dok je prazan, odeljak se ne prikazuje. */
 const TIP = { url: '' };
+async function findHuntsInRecords() {
+  const hits = [];
+  for (const it of S.items) {
+    if (it.hunt) continue;
+    const d = detectHunt(it.series, it.name, it.deco, it.notes, (it.tags || []).join(' '));
+    if (d) { it.hunt = d; hits.push(it); }
+  }
+  if (hits.length) await DB.putMany(hits);
+  render(); toast(t('huntDone', { n: hits.length }));
+}
 function renderMore(view) {
   const colPanel = h('div', { class: 'panel' }, h('h2', {}, t('colManage')), h('p', { class: 'small' }, t('colHint')));
   for (const c of S.cols) {
@@ -766,6 +786,8 @@ function renderMore(view) {
     h('select', { onchange: e => { S.currency = e.target.value; localStorage.currency = S.currency; } }, CURRENCIES.map(c => h('option', { selected: c === S.currency }, c)))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('iconsPanel')), h('p', { class: 'small' }, t('iconsHint')),
     h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => bulkIcons(false) }, t('iconsAll')), h('button', { class: 'btn sec', onclick: () => bulkIcons(true) }, t('iconsRedo')))));
+  view.append(h('div', { class: 'panel' }, h('h2', {}, t('huntTitle')), h('p', { class: 'small' }, t('huntHint')),
+    h('div', { class: 'actions', style: 'position:static' }, h('button', { class: 'btn', onclick: findHuntsInRecords }, '🔥 ' + t('huntBtn')))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('backupTitle')), h('p', { class: 'small' }, t('backupText')),
     h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: exportJSON }, t('exportJson')))));
   view.append(h('div', { class: 'panel' }, h('h2', {}, t('exportTitle')),
@@ -867,6 +889,7 @@ function openForm(existing, preset = {}) {
   const applyVersion = async v => {
     syncName(it.wikiUrl);
     for (const k of ['year', 'series', 'color', 'deco', 'code', 'number']) if (v[k]) inputs[k].value = v[k];
+    const dh = detectHunt(v.series, v.notes, v.section, v.deco); if (dh) inputs.hunt.value = dh;
     try { const ic = await versionIcon(v); if (ic) it.icon = ic; } catch (e) { /* bez slike */ }
     it.iconFrom = 'version'; drawIcon(); check(); toast(t('versionsFilled'));
   };
@@ -1116,12 +1139,22 @@ function mapHeader(hd) {
   for (const [k, f] of Object.entries(HEADER_MAP)) if (k.length > 3 && (n.startsWith(k + ' ') || n.endsWith(' ' + k))) return f;
   return null;
 }
+/* kolona "Hunt"/"Special" (vrednost) ili kolona "TH"/"STH" sa da/x/1; ako nema kolone, traži u seriji, nazivu, napomenama i ostalim kolonama */
+function huntFrom(o, hv, huntHead, extra) {
+  const yes = /^(1|true|yes|da|ja|oui|si|x|y|ano|tak|✓|✔|❤|🔥)/i.test((o.hunt || '').trim());
+  if (hv) {
+    const d = detectHunt(o.hunt); if (d) return d;
+    if (/^sth|super/.test(hv)) return 'STH'; if (/^th|treasure/.test(hv)) return 'TH'; if (/chase/.test(hv)) return 'Chase';
+    if (yes) return /^(sth|super)/.test(huntHead) ? 'STH' : /chase/.test(huntHead) ? 'Chase' : 'TH';
+  }
+  return detectHunt(o.series, o.name, o.deco, o.notes, o.tags, ...extra);
+}
 function rowToItem(head, row, offset) {
-  const o = {}; const extra = [];
+  const o = {}; const extra = []; let huntHead = '';
   head.forEach((hd, i) => {
     const v = String(row[i] == null ? '' : row[i]).trim(); if (!v) return;
     const f = mapHeader(hd);
-    if (f && !o[f]) o[f] = v; else extra.push(hd + ': ' + v);
+    if (f && !o[f]) { o[f] = v; if (f === 'hunt') huntHead = norm(hd); } else extra.push(hd + ': ' + v);
   });
   if (!o.name) return null;
   const hv = norm(o.hunt || '');
@@ -1132,7 +1165,7 @@ function rowToItem(head, row, offset) {
     id: uid(), added: Date.now() + offset, photos: [], name: o.name, brand, series: o.series || '', year: isNaN(year) ? null : year,
     code: o.code || '', number: o.number || '', color: o.color || '', deco: o.deco || '', scale: o.scale || '1:64',
     finish: /^(bez|loose|sfus|ohne|sans|sin|without|los)/.test(fin) ? 'loose' : /card|pack|blister|box|pakov|karta|boite|scatola|packung|obal/.test(fin) ? 'carded' : 'loose',
-    hunt: /^sth|super/.test(hv) ? 'STH' : /^th|treasure/.test(hv) ? 'TH' : /chase/.test(hv) ? 'Chase' : '',
+    hunt: huntFrom(o, hv, huntHead, extra),
     qty: parseInt(o.qty, 10) || 1, barcode: (o.barcode || '').replace(/\s+/g, ''), price: o.price ? num(o.price) : null, date: o.date || '',
     value: o.value ? num(o.value) : null, valueDate: o.valueDate || '', loc: o.loc || '', wikiUrl: /^https?:\/\//.test(o.wikiUrl || '') ? o.wikiUrl : '',
     tags: (o.tags || '').split(/[|,;]/).map(s => s.trim()).filter(Boolean),
