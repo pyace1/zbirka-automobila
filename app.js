@@ -878,7 +878,14 @@ function openForm(existing, preset = {}) {
   const photosEl = h('div', { class: 'photos' });
   const drawPhotos = () => {
     photosEl.replaceChildren();
-    it.photos.forEach((p, i) => photosEl.append(h('div', { class: 'ph' }, h('img', { src: URL.createObjectURL(p), alt: '' }), h('button', { type: 'button', 'aria-label': 'x', onclick: () => { it.photos.splice(i, 1); drawPhotos(); } }, '×'))));
+    const move = (i, j) => { const [p] = it.photos.splice(i, 1); it.photos.splice(j, 0, p); drawPhotos(); };
+    it.photos.forEach((p, i) => photosEl.append(h('div', { class: 'ph' + (i === 0 ? ' main' : '') }, h('img', { src: URL.createObjectURL(p), alt: '' }),
+      i === 0 && h('span', { class: 'mainflag', title: t('photoMain') }, '★'),
+      h('button', { type: 'button', class: 'del', 'aria-label': 'x', onclick: () => { it.photos.splice(i, 1); drawPhotos(); } }, '×'),
+      it.photos.length > 1 && h('div', { class: 'mv' },
+        h('button', { type: 'button', title: t('photoLeft'), disabled: i === 0, onclick: () => move(i, i - 1) }, '◀'),
+        h('button', { type: 'button', title: t('photoMakeMain'), disabled: i === 0, onclick: () => move(i, 0) }, '★'),
+        h('button', { type: 'button', title: t('photoRight'), disabled: i === it.photos.length - 1, onclick: () => move(i, i + 1) }, '▶')))));
     if (it.photos.length < 4) photosEl.append(h('div', { class: 'ph add', onclick: () => pickFile('image/*', async f => { it.photos.push(await shrink(f)); drawPhotos(); }) }, '＋'));
   };
   drawPhotos();
@@ -1003,7 +1010,7 @@ function openForm(existing, preset = {}) {
 
   dlg.replaceChildren(h('form', { class: 'dlg', method: 'dialog', onsubmit: e => { e.preventDefault(); save(); } },
     h('h2', {}, existing ? t('editCar') : t(it.list === 'wish' ? 'newWish' : 'newCar')),
-    warn, photosEl,
+    warn, photosEl, it.photos.length > 1 && h('p', { class: 'small' }, t('photoHint')),
     fieldEls[0],
     h('div', { class: 'row' }, fieldEls.slice(1)),
     links,

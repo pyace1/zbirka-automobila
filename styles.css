@@ -81,9 +81,14 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label{font-size:.8rem;color:var(--muted);display:block;margin-bottom:3px}
 .photos{display:flex;gap:8px;flex-wrap:wrap}
-.photos .ph{width:72px;height:72px;border-radius:10px;overflow:hidden;position:relative;border:1px solid var(--line);background:var(--card)}
+.photos .ph{width:84px;height:84px;border-radius:10px;overflow:hidden;position:relative;border:1px solid var(--line);background:var(--card)}
 .photos .ph img{width:100%;height:100%;object-fit:cover}
-.photos .ph button{position:absolute;top:0;right:0;border:0;background:rgba(0,0,0,.6);color:#fff;width:22px;height:22px}
+.photos .ph .del{position:absolute;top:0;right:0;border:0;background:rgba(0,0,0,.6);color:#fff;width:22px;height:22px}
+.photos .ph.main{border:2px solid var(--red);box-shadow:0 0 0 2px rgba(255,180,84,.35)}
+.photos .ph .mainflag{position:absolute;top:2px;left:3px;background:var(--red);color:var(--on-accent);border-radius:6px;padding:0 5px;font-size:.75rem;font-weight:700;line-height:18px}
+.photos .ph .mv{position:absolute;left:0;right:0;bottom:0;display:flex;background:rgba(0,0,0,.62)}
+.photos .ph .mv button{flex:1;border:0;background:none;color:#fff;height:24px;font-size:.75rem;padding:0}
+.photos .ph .mv button:disabled{opacity:.3}
 .photos .add{display:flex;align-items:center;justify-content:center;font-size:1.8rem;color:var(--muted);cursor:pointer}
 .actions{display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--bg);padding-top:8px}
 .actions .btn{flex:1}
