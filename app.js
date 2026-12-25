@@ -341,6 +341,7 @@ function fullImage(u) {
 }
 async function resolveFullIcon(it) {
   if (it.iconSrc) return fullImage(it.iconSrc);
+  if (it.iconFrom === 'upload' && it.icon) return URL.createObjectURL(it.icon);
   // starije ikonice nemaju zapamćen izvor: nađi verziju (po boji/broju) na wiki stranici, pa glavnu sliku stranice
   const page = isFandom(it.wikiUrl) ? it.wikiUrl : ((await findWikiPage(it)) || {}).url;
   if (!page) return '';
@@ -402,7 +403,7 @@ async function autoIcon(it) {
 /* Prolazi kroz sve modele bez ikonice i kači sliku sa wikija; prikazuje napredak */
 async function bulkIcons(redo) {
   const dlg = $('#wikiDlg'); let stop = false;
-  const todo = S.items.filter(i => (i.brand === 'Hot Wheels' || i.brand === 'Matchbox') && i.name && (redo ? !['version', 'manual'].includes(i.iconFrom) : !i.icon));
+  const todo = S.items.filter(i => (i.brand === 'Hot Wheels' || i.brand === 'Matchbox') && i.name && (redo ? !['version', 'manual', 'upload'].includes(i.iconFrom) : !i.icon));
   const skipped = S.items.length - todo.length;
   const stat = { done: 0, version: 0, model: 0, none: 0, renamed: 0 };
   const line = h('p', {}), bar = h('progress', { max: Math.max(todo.length, 1), value: 0, style: 'width:100%' });
@@ -940,7 +941,7 @@ function openForm(existing, preset = {}) {
         if (m.status !== 'one') { matchNote.textContent = ''; return; }
         for (const k of ['year', 'series', 'deco', 'code', 'number']) if (!inputs[k].value && m.v[k]) inputs[k].value = m.v[k];
         syncName(o.wikiUrl);
-        if (m.v.photo && it.iconFrom !== 'version') { const ic = await versionIcon(m.v); if (ic) { it.icon = ic; it.iconFrom = 'auto'; drawIcon(); } }
+        if (m.v.photo && !['version', 'upload'].includes(it.iconFrom)) { const ic = await versionIcon(m.v); if (ic) { it.icon = ic; it.iconFrom = 'auto'; drawIcon(); } }
         matchNote.textContent = t('versionsMatched', { v: [m.v.year, m.v.color, m.v.series, m.v.deco].filter(Boolean).join(' · ') });
       } catch (e) { matchNote.textContent = ''; }
     }, 700);
@@ -951,6 +952,26 @@ function openForm(existing, preset = {}) {
     if (isFandom(it.wikiUrl)) go();
     else openWikiPicker(collect(), r => { if (r.icon) { it.icon = r.icon; it.iconFrom = 'manual'; } it.wikiUrl = r.url; it.wikiFrom = 'manual'; syncName(r.url); drawIcon(); setTimeout(go, 60); });
   };
+  /* Svoja slika / ikonica (npr. sa Google slika) - za bilo koju marku */
+  const setCustomIcon = async (blob, src) => {
+    try { const b = await shrink(blob, 400); iconSrcOf.set(b, src || ''); it.icon = b; it.iconFrom = 'upload'; drawIcon(); toast(t('iconSet')); }
+    catch (e) { toast(t('iconBad')); }
+  };
+  const fileIn = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) setCustomIcon(f); } });
+  const imgFrom = items => { for (const x of items || []) { const f = x.kind === 'file' ? x.getAsFile() : x; if (f && /^image\//.test(f.type)) return f; } return null; };
+  dlg.addEventListener('paste', e => { const f = imgFrom(e.clipboardData && e.clipboardData.items); if (f) { e.preventDefault(); setCustomIcon(f); } });
+  const pasteImg = async () => {
+    try {
+      for (const ci of await navigator.clipboard.read()) { const ty = ci.types.find(x => /^image\//.test(x)); if (ty) { setCustomIcon(await ci.getType(ty)); return; } }
+      toast(t('iconPasteNone'));
+    } catch (e) { toast(t('iconPasteNone')); }
+  };
+  const urlImg = async () => {
+    const u = (prompt(t('iconUrlPrompt')) || '').trim(); if (!u) return;
+    try { const r = await fetch(u); if (!r.ok) throw new Error('HTTP'); const b = await r.blob(); if (!/^image\//.test(b.type)) throw new Error('type'); await setCustomIcon(b, u); }
+    catch (e) { toast(t('iconUrlErr')); }
+  };
+  const googleQ = () => { const o = collect(); return 'https://www.google.com/search?tbm=isch&q=' + encodeURIComponent([o.brand, o.name, o.year, o.color, o.scale && o.scale !== DEFAULT_SCALE ? o.scale : '', 'diecast'].filter(Boolean).join(' ')); };
   const ownCount = S.items.filter(o => colOf(o) === colOf(it) && o.id !== it.id && it.name && o.brand === it.brand && norm(o.name) === norm(it.name)).length;
   const links = h('div', { class: 'panel' }, h('h2', {}, t('linksTitle')), iconBox, matchNote, ownCount > 0 && h('p', { class: 'small' }, t('ownVersions', { n: ownCount })),
     h('div', { class: 'actions', style: 'position:static' },
@@ -959,6 +980,12 @@ function openForm(existing, preset = {}) {
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(wikiUrl(collect()), '_blank', 'noopener') }, '🔗 ' + t('wikiLink')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(priceUrl(collect()), '_blank', 'noopener') }, '💲 ' + t('priceLink')),
       h('button', { type: 'button', class: 'btn sec small', onclick: () => openSell(collect()) }, '💰 ' + t('sellBtn'))),
+    h('p', { class: 'small' }, t('iconOwnHint')),
+    h('div', { class: 'actions', style: 'position:static' }, fileIn,
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => window.open(googleQ(), '_blank', 'noopener') }, '🖼️ ' + t('googleImg')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: () => fileIn.click() }, '📁 ' + t('iconFile')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: pasteImg }, '📋 ' + t('iconPaste')),
+      h('button', { type: 'button', class: 'btn sec small', onclick: urlImg }, '🔗 ' + t('iconUrl'))),
     h('p', { class: 'small' }, t('valueNote')));
 
   const save = async () => {
